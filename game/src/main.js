@@ -1,0 +1,602 @@
+// ALIZÉS 4.0 — entry point. Owns the loop, the input, the screen state machine and
+// the frame composition (world → plane → bloom → post → HUD → menus).
+import { LEVELS, createField, ensureField, pruneField } from './core/levels.js';
+import { createState, nearestRing, step, autopilot } from './core/physics.js';
+import { clamp, lerp, noise1 } from './core/mathx.js';
+import { makeCamera, drawWorld } from './gfx/world.js';
+import { drawPlane, drawContrails } from './gfx/plane.js';
+import { Bloom, PostFX, Popups, Bursts } from './gfx/fx.js';
+import { drawHud } from './gfx/hud.js';
+import { drawTitle, drawSelect, drawPause, drawResults, computeResults } from './ui/screens.js';
+import { AudioEngine } from './audio.js';
+
+const W = 1280;
+const H = 720;
+const FIXED = 1 / 120;
+const BEST_KEY = 'alizes.v4.best';
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d', { alpha: false });
+ctx.imageSmoothingEnabled = true;
+
+const app = {
+  screen: 'title',
+  levelIndex: 0,
+  level: LEVELS[0],
+  field: null,
+  state: null,
+  camera: makeCamera(),
+  bloom: null,
+  post: new PostFX(),
+  popups: new Popups(),
+  bursts: new Bursts(),
+  contrails: [],
+  time: 0,
+  muted: false,
+  audio: new AudioEngine(),
+  bests: loadBests(),
+  results: null,
+  campaign: [],
+  campaignDone: false,
+  campaignScore: 0,
+  fade: 0,
+  frozen: false,
+  endTimer: 0,
+  demoT: 0,
+  quality: 'high',
+  stats: { frames: 0, slow: 0 },
+};
+
+function loadBests() {
+  try {
+    return JSON.parse(localStorage.getItem(BEST_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveBests() {
+  try {
+    localStorage.setItem(BEST_KEY, JSON.stringify(app.bests));
+  } catch { /* private mode: records simply do not persist */ }
+}
+
+// --- canvas sizing ---------------------------------------------------------------
+let renderScale = 1;
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, app.quality === 'low' ? 1 : 1.75);
+  renderScale = dpr;
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+  canvas.style.width = `${Math.floor(W * scale)}px`;
+  canvas.style.height = `${Math.floor(H * scale)}px`;
+  app.bloom = new Bloom(W, H, app.quality === 'low' ? 0.18 : 0.26);
+}
+window.addEventListener('resize', resize);
+
+// --- run setup -------------------------------------------------------------------
+function startRun(index, opts = {}) {
+  app.levelIndex = clamp(index, 0, LEVELS.length - 1);
+  app.level = LEVELS[app.levelIndex];
+  const field = ensureField(createField(app.level), app.level, 1400);
+  const state = createState(app.level, field);
+  if (opts.simulateSeconds) {
+    simulate(state, field, opts.simulateSeconds, opts.until);
+  }
+  app.field = field;
+  app.state = state;
+  app.popups = new Popups();
+  app.bursts = new Bursts();
+  app.contrails = [];
+  app.camera = makeCamera();
+  app.camera.camX = state.camX;
+  app.camera.camY = state.camY * 0.8;
+  syncCamera(1, true);
+  app.screen = 'play';
+  app.fade = 0.6;
+  app.endTimer = 0;
+  app.results = null;
+  if (!opts.silent) app.audio.ui(true);
+}
+
+function simulate(state, field, seconds, until) {
+  let s = state;
+  const frames = Math.round(seconds / FIXED);
+  for (let i = 0; i < frames; i += 1) {
+    ensureField(field, app.level, s.dist + 1600);
+    if (i % 40 === 0) pruneField(field, s.dist);
+    const next = step(s, autopilot(s, field), FIXED, app.level, field).state;
+    s = next;
+    if (until && until(s, field)) break;
+    if (s.over) break;
+  }
+  // copy back into the state object the caller holds
+  Object.assign(state, s);
+  return state;
+}
+
+function syncCamera(dt, exact = false) {
+  const s = app.state;
+  const cam = app.camera;
+  if (!s) return;
+  const k = exact ? 1 : 1 - Math.exp(-dt * 8.5);
+  cam.dist = s.dist;
+  cam.camX = lerp(cam.camX, s.camX * 0.94, k);
+  cam.camY = lerp(cam.camY, s.camY * 0.78, k);
+  cam.pitch = lerp(cam.pitch, s.pitch, k);
+  cam.roll = lerp(cam.roll, s.roll, k);
+  cam.hz = H * 0.455 + cam.pitch * 54 + cam.camY * 7;
+  const sh = s.shake;
+  cam.sx = noise1(app.time * 61.3) * 15 * sh + noise1(app.time * 23.1) * 5 * sh;
+  cam.sy = noise1(app.time * 47.7) * 13 * sh;
+}
+
+// --- input -----------------------------------------------------------------------
+const keys = new Set();
+const pointer = { active: false, id: null, ox: 0, oy: 0, x: 0, y: 0 };
+let input = { x: 0, y: 0, boost: false, brake: false };
+let boostLatch = false;
+
+function keyDown(e) {
+  const k = e.key;
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Enter'].includes(k)) e.preventDefault();
+  keys.add(k.toLowerCase());
+  app.audio.start();
+  app.audio.resume();
+  if (k === 'm' || k === 'M') {
+    app.muted = !app.muted;
+    app.audio.setMuted(app.muted);
+  }
+  if (k === 'f' || k === 'F') toggleFullscreen();
+  if (app.screen === 'title' || app.screen === 'select') {
+    if (k === 'ArrowLeft' || k === 'ArrowRight') {
+      const d = k === 'ArrowLeft' ? -1 : 1;
+      app.levelIndex = (app.levelIndex + d + LEVELS.length) % LEVELS.length;
+      app.level = LEVELS[app.levelIndex];
+      app.audio.ui(d > 0);
+      resetDemo();
+    }
+    if (k === '1' || k === '2' || k === '3') {
+      app.levelIndex = Number(k) - 1;
+      app.level = LEVELS[app.levelIndex];
+      app.audio.ui(true);
+      resetDemo();
+    }
+    if (k === 'Enter') {
+      if (app.screen === 'title') { app.screen = 'select'; app.audio.ui(true); resetDemo(); }
+      else startRun(app.levelIndex);
+    }
+  } else if (app.screen === 'play') {
+    if (k === 'Escape') { app.screen = 'pause'; app.audio.ui(false); }
+  } else if (app.screen === 'pause') {
+    if (k === 'Escape') { app.screen = 'play'; app.audio.ui(true); }
+    else if (k === 'r' || k === 'R') startRun(app.levelIndex);
+    else if (k === 'q' || k === 'Q') { app.screen = 'title'; resetDemo(); }
+    else if (k === 'Enter') { app.screen = 'play'; }
+  } else if (app.screen === 'results') {
+    if (k === 'Enter') nextLevel();
+    else if (k === 'r' || k === 'R') startRun(app.levelIndex);
+    else if (k === 'q' || k === 'Q') { app.screen = 'title'; resetDemo(); }
+  }
+}
+window.addEventListener('keydown', keyDown);
+window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+
+function toLocal(e) {
+  const r = canvas.getBoundingClientRect();
+  return {
+    x: ((e.clientX - r.left) / r.width) * W,
+    y: ((e.clientY - r.top) / r.height) * H,
+  };
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  app.audio.start();
+  app.audio.resume();
+  const p = toLocal(e);
+  if (app.screen === 'title') {
+    app.screen = 'select';
+    app.audio.ui(true);
+    resetDemo();
+    return;
+  }
+  if (app.screen === 'select') {
+    // click a card
+    const cw = 330, gap = 26;
+    const total = cw * 3 + gap * 2;
+    const x0 = (W - total) / 2;
+    const idx = clamp(Math.floor((p.x - x0) / (cw + gap)), 0, 2);
+    if (p.y > 226 && p.y < 226 + 292) {
+      if (idx === app.levelIndex) startRun(idx);
+      else { app.levelIndex = idx; app.level = LEVELS[idx]; resetDemo(); app.audio.ui(true); }
+      return;
+    }
+    return;
+  }
+  if (app.screen === 'play') {
+    pointer.active = true;
+    pointer.id = e.pointerId;
+    pointer.ox = p.x;
+    pointer.oy = p.y;
+    pointer.x = p.x;
+    pointer.y = p.y;
+    canvas.setPointerCapture?.(e.pointerId);
+  }
+  if (app.screen === 'pause') {
+    app.screen = 'play';
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (!pointer.active || e.pointerId !== pointer.id) return;
+  const p = toLocal(e);
+  pointer.x = p.x;
+  pointer.y = p.y;
+});
+
+function endPointer(e) {
+  if (e.pointerId === pointer.id) {
+    pointer.active = false;
+    pointer.id = null;
+  }
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+
+function readInput() {
+  const k = keys;
+  let x = 0, y = 0;
+  if (k.has('arrowleft') || k.has('a') || k.has('q')) x -= 1;
+  if (k.has('arrowright') || k.has('d')) x += 1;
+  if (k.has('arrowup') || k.has('w') || k.has('z')) y += 1;
+  if (k.has('arrowdown') || k.has('s')) y -= 1;
+  if (pointer.active) {
+    x += clamp((pointer.x - pointer.ox) / 150, -1, 1);
+    y += clamp(-(pointer.y - pointer.oy) / 150, -1, 1);
+  }
+  x = clamp(x, -1, 1);
+  y = clamp(y, -1, 1);
+  const boost = k.has('shift') || k.has(' ') || keys.has('space');
+  const brake = k.has('control') || k.has('x');
+  return { x, y, boost, brake };
+}
+
+function toggleFullscreen() {
+  const el = document.documentElement;
+  if (!document.fullscreenElement) el.requestFullscreen?.().catch(() => {});
+  else document.exitFullscreen?.().catch(() => {});
+}
+
+// --- demo flight behind the menus ------------------------------------------------
+function resetDemo() {
+  app.demoField = ensureField(createField(app.level), app.level, 1200);
+  app.demoState = createState(app.level, app.demoField);
+  app.demoT = 0;
+}
+
+function updateDemo(dt) {
+  if (!app.demoState) resetDemo();
+  const s = app.demoState;
+  ensureField(app.demoField, app.level, s.dist + 1400);
+  const res = step(s, autopilot(s, app.demoField), dt, app.level, app.demoField);
+  app.demoState = res.state;
+  if (app.demoState.dist > 5000) resetDemo();
+  app.state = app.demoState;
+  app.field = app.demoField;
+  syncCamera(dt, false);
+}
+
+// --- update ----------------------------------------------------------------------
+function update(dt) {
+  app.time += dt;
+  if (app.frozen) return;
+
+  if (app.screen === 'title' || app.screen === 'select') {
+    updateDemo(dt);
+    app.audio.setIdle();
+    return;
+  }
+
+  if (app.screen === 'pause') return;
+
+  if (app.screen === 'results') {
+    return;
+  }
+
+  // play
+  input = readInput();
+  const s = app.state;
+  const field = app.field;
+  ensureField(field, app.level, s.dist + 1500);
+  if (app.contrails.length === 0) app.contrails = [];
+
+  const steps = Math.min(5, Math.max(1, Math.round(dt / FIXED)));
+  const sub = dt / steps;
+  let acc = 0;
+  let cur = s;
+  const events = [];
+  for (let i = 0; i < steps; i += 1) {
+    const res = step(cur, input, sub, app.level, field);
+    cur = res.state;
+    events.push(...res.events);
+    acc += sub;
+    if (cur.over) break;
+  }
+  app.state = cur;
+  handleEvents(events);
+  pruneField(field, cur.dist);
+  syncCamera(dt);
+
+  // contrails
+  const planePos = planeScreen(cur);
+  if (Math.random() < 0.55) {
+    app.contrails.push({
+      x: planePos.x + (Math.random() - 0.5) * 40,
+      y: planePos.y + 30,
+      vx: (Math.random() - 0.5) * 18,
+      vy: 40 + Math.random() * 30,
+      r: 10 + Math.random() * 10,
+      life: 1.5,
+      max: 1.5,
+    });
+  }
+  for (const c of app.contrails) {
+    c.life -= dt; c.y += c.vy * dt; c.x += c.vx * dt; c.r += dt * 46;
+  }
+  app.contrails = app.contrails.filter((c) => c.life > 0);
+  app.popups.update(dt);
+  app.bursts.update(dt);
+
+  app.audio.setFlight(cur.speed / cur.cruise, cur.boosting);
+
+  if (cur.over) {
+    app.endTimer += dt;
+    if (app.endTimer > 1.15) finishRun();
+  }
+}
+
+function planeScreen(s) {
+  const rollPx = s.roll * 46;
+  return {
+    x: W / 2 + rollPx,
+    y: H * 0.705 - s.pitch * 34 + Math.sin(app.time * 2.1) * 1.6,
+    scale: 1.34,
+  };
+}
+
+function handleEvents(events) {
+  const s = app.state;
+  const cam = app.camera;
+  for (const e of events) {
+    if (e.type === 'thread') {
+      const px = W / 2 + (e.ring.ox - s.camX) * 30;
+      const py = H * 0.46 - (e.ring.oy - s.camY) * 26;
+      app.popups.add(`+${e.points}`, px, py, {
+        color: e.gold ? '#ffe89a' : '#eafffb', size: e.gold ? 34 : 26,
+      });
+      if (e.gold) app.popups.add('ANNEAU D\u2019OR', px, py - 34, { color: '#ffd45c', size: 15, weight: 800, life: 1.3 });
+      app.audio.ring(e.gold);
+      s.shake = Math.min(1, s.shake + (e.gold ? 0.35 : 0.14));
+      app.bursts.ring(W / 2, H * 0.47, {
+        color: e.gold ? 'rgba(255,220,120,1)' : 'rgba(190,255,246,1)',
+        r0: 40, r1: e.gold ? 320 : 230, width: e.gold ? 9 : 6, life: 0.5,
+      });
+      app.bursts.sparks(W / 2, H * 0.47, e.gold ? 26 : 14, e.gold ? 'rgba(255,224,140,1)' : 'rgba(200,255,248,1)');
+    } else if (e.type === 'graze') {
+      app.popups.add(`FRÔLÉ +${e.points}`, W / 2 + (e.ring.ox - s.camX) * 30, H * 0.43, {
+        color: '#9ff5e8', size: 17, weight: 700, life: 0.9,
+      });
+      app.audio.graze();
+      app.bursts.sparks(W / 2 + (e.ring.ox - s.camX) * 30, H * 0.45, 8, 'rgba(160,245,232,1)');
+    } else if (e.type === 'miss') {
+      app.popups.add('RATÉ', W / 2 + (e.ring.ox - s.camX) * 26, H * 0.42, {
+        color: '#ff9a8f', size: 20, weight: 800, life: 0.9,
+      });
+    } else if (e.type === 'chainLost') {
+      app.popups.add(`CHAÎNE PERDUE · ${e.combo}`, W / 2, H * 0.34, {
+        color: '#ffb3a6', size: 16, weight: 700, life: 1.2,
+      });
+    } else if (e.type === 'hit') {
+      app.popups.add(`−${Math.round(e.penalty)} s`, W / 2, H * 0.45, {
+        color: '#ff7b6b', size: 32, weight: 900, life: 1.1,
+      });
+      app.audio.hit();
+      app.bursts.sparks(W / 2, H * 0.56, 22, 'rgba(255,150,110,1)');
+      app.bursts.ring(W / 2, H * 0.56, { color: 'rgba(255,120,90,1)', r0: 20, r1: 260, width: 8, life: 0.45 });
+    }
+  }
+  if (events.some((e) => e.type === 'thread')) app.audio.resume();
+}
+
+function finishRun() {
+  const results = computeResults(app, app.state);
+  const key = app.level.id;
+  const prev = app.bests[key] || 0;
+  results.record = results.score > prev;
+  if (results.record) {
+    app.bests[key] = results.score;
+    saveBests();
+  }
+  app.results = results;
+  app.campaign[app.levelIndex] = results.score;
+  app.campaignScore = app.campaign.reduce((a, b) => a + (b || 0), 0);
+  app.campaignDone = app.campaign.filter((x) => x > 0).length === LEVELS.length;
+  app.screen = 'results';
+  app.audio.fanfare();
+}
+
+function nextLevel() {
+  if (app.levelIndex < LEVELS.length - 1) {
+    startRun(app.levelIndex + 1);
+  } else {
+    app.campaign = [];
+    app.campaignScore = 0;
+    app.campaignDone = false;
+    startRun(0);
+  }
+}
+
+// --- render ----------------------------------------------------------------------
+function render() {
+  const cam = app.camera;
+  const level = app.level;
+  const s = app.state;
+  ctx.save();
+  ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+
+  ctx.fillStyle = '#05070d';
+  ctx.fillRect(0, 0, W, H);
+
+  if (!s || !app.field) {
+    ctx.restore();
+    return;
+  }
+
+  app.bloom.begin();
+  const nextRing = nearestRing(app.field, s.dist, 320);
+  const view = { ...s, nextRingId: nextRing ? nextRing.id : -1 };
+  drawWorld(ctx, cam, level, app.field, view, app.time, app.bloom.ctx);
+
+  if (app.screen !== 'title' && app.screen !== 'select') {
+    drawContrails(ctx, app.contrails);
+    const p = planeScreen(s);
+    drawPlane(ctx, {
+      x: p.x, y: p.y, scale: p.scale, roll: s.roll, pitch: s.pitch,
+      speed: s.speed, cruise: s.cruise, boosting: s.boosting,
+      time: app.time, accent: level.ring.light, level, bloom: app.bloom.ctx,
+      damage: s.hits > 0 ? Math.min(1, s.hits * 0.3) : 0,
+    });
+  }
+
+  app.bloom.composite(ctx, 0.5);
+
+  // speed streaks and atmosphere
+  const speedFactor = clamp((s.speed / s.cruise - 0.55) * 1.15, 0, 1);
+  app.post.drawStreaks(ctx, cam, speedFactor * (level.speedSense || 1));
+  app.post.drawVignette(ctx, W, H, 1);
+  app.post.drawGrain(ctx, W, H, app.quality === 'low' ? 0 : 0.032);
+  if (s.hitFlash > 0.01) app.post.drawHit(ctx, W, H, s.hitFlash);
+  if (s.flash > 0.01) app.post.drawFlash(ctx, W, H, s.flash * 0.5, level.ring.spark);
+
+  app.popups.draw(ctx);
+  app.bursts.draw(ctx);
+
+  if (app.screen === 'play' || app.screen === 'pause') {
+    drawHud(ctx, { state: s, level, cam, time: app.time });
+  }
+
+  if (app.screen === 'title') drawTitle(ctx, cam, app);
+  else if (app.screen === 'select') drawSelect(ctx, cam, app);
+  else if (app.screen === 'pause') drawPause(ctx, cam, app);
+  else if (app.screen === 'results' && app.results) drawResults(ctx, cam, app);
+
+  if (app.fade > 0.001) {
+    ctx.fillStyle = `rgba(3,6,12,${clamp(app.fade, 0, 1)})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  ctx.restore();
+}
+
+// --- loop ------------------------------------------------------------------------
+let last = 0;
+function frame(now) {
+  if (!last) last = now;
+  let dt = (now - last) / 1000;
+  last = now;
+  dt = Math.min(dt, 0.05);
+
+  if (app.fade > 0) app.fade = Math.max(0, app.fade - dt * 1.6);
+
+  // adaptive quality: if the machine struggles, drop the expensive passes
+  if (!app.frozen) {
+    app.stats.frames += 1;
+    if (dt > 0.0234) app.stats.slow += 1;
+    if (app.stats.frames > 90) {
+      if (app.stats.slow > app.stats.frames * 0.55 && app.quality === 'high') {
+        app.quality = 'low';
+        app.post.setQuality('low');
+        resize();
+      }
+      app.stats.frames = 0;
+      app.stats.slow = 0;
+    }
+  }
+
+  update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+
+// --- boot ------------------------------------------------------------------------
+function setupShots() {
+  const params = new URLSearchParams(location.search);
+  const shot = params.get('shot');
+  if (!shot) return false;
+  app.frozen = true;
+  app.fade = 0;
+  app.time = 11.4;
+  const lvl = Number(params.get('level') || 0);
+  if (shot === 'title') {
+    resetDemo();
+    simulate(app.demoState, app.demoField, 18);
+    app.state = app.demoState;
+    app.field = app.demoField;
+    app.screen = 'title';
+    app.camera = makeCamera();
+    syncCamera(1, true);
+  } else if (shot === 'select') {
+    resetDemo();
+    simulate(app.demoState, app.demoField, 18);
+    app.state = app.demoState;
+    app.field = app.demoField;
+    app.screen = 'select';
+    app.camera = makeCamera();
+    syncCamera(1, true);
+  } else if (shot === 'play') {
+    startRun(clamp(lvl, 0, 2), { simulateSeconds: 26, silent: true });
+    app.camera = makeCamera();
+    syncCamera(1, true);
+  } else if (shot === 'ring') {
+    startRun(clamp(lvl, 0, 2), { silent: true });
+    simulate(app.state, app.field, 24);
+    simulate(app.state, app.field, 90, (st) => {
+      const r = nearestRing(app.field, st.dist, 60);
+      return !!r && (r.z - st.dist) < 10.5 && (r.z - st.dist) > 8.2 && Math.abs(r.ox - st.camX) < 0.7;
+    });
+    app.camera = makeCamera();
+    syncCamera(1, true);
+  } else if (shot === 'end') {
+    startRun(clamp(lvl, 0, 2), { silent: true });
+    simulate(app.state, app.field, 140);
+    app.state.over = true;
+    app.results = computeResults(app, app.state);
+    app.results.record = true;
+    app.screen = 'results';
+    app.camera = makeCamera();
+    syncCamera(1, true);
+  } else {
+    return false;
+  }
+  app.fade = 0;
+  return true;
+}
+
+function boot() {
+  resize();
+  app.fade = 0;
+  app.post.setQuality('high');
+  app.level = LEVELS[app.levelIndex];
+  resetDemo();
+  if (!setupShots()) {
+    app.screen = 'title';
+    app.time = 0;
+  }
+  requestAnimationFrame(frame);
+}
+
+boot();
+
+// Test hook: lets an automated check read the live state without touching gameplay.
+window.__alizes = app;

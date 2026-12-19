@@ -27,3 +27,10 @@ recognisable landmark terrain, deterministic seed, offline file://.
   converted to JPEG < 256 KiB): screenshots/1-start.jpg, 2-play.jpg, 3-end.jpg.
   Iterations: fixed ring projection scale, reduced ring size/overlap, moved aircraft up so wings
   clear the instrument panel, fixed NAV distance label, moved title below the score bar.
+
+## v4.0 — refonte complète (2026-12-19)
+- Rewrote the game as 12 ES modules under game/src/ (core/ pure + tested, gfx/, ui/, audio.js, main.js).
+- Perspective-projected canyon, 3 levels, bounded course, combo scoring with ranks and records,
+  procedural WebAudio, bloom + post FX, title / select / pause / results screens.
+- 22 node --test unit tests; browser flow verified in headless Chromium 1280x720; 4 screenshots
+  regenerated from ?shot=title|play|ring&level=2|end.
