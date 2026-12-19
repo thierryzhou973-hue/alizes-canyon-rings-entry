@@ -1,4 +1,4 @@
-# ALIZÉS — Canyon of Rings · v4.0
+# ALIZÉS — Canyon of Rings · v4.1
 
 Original static flight game for the make.fun "Make the best flight game" competition — rebuilt from scratch in **v4.0** as a modular, perspective-projected arcade flyer.
 
@@ -20,6 +20,15 @@ Three descents, one flight line: a red canyon at dawn, a white salt mirror at no
 | **Audio** | Silent | Procedural WebAudio: engine saws, filtered wind, ring / graze / hit / boost / UI cues — zero files |
 | **Screens** | Title + end | Title with live demo flight, level select, pause, results with rank card, campaign progression across the 3 levels |
 | **Engine** | 483-line single file | 12 ES modules under `game/src/` (`core/` pure & tested, `gfx/`, `ui/`), 22 unit tests |
+
+## What v4.1 adds
+
+- **`game.html` — one self-contained file.** Double-click it, no server, no `file://` CORS problem: the 12 modules are wrapped into a tiny in-house registry by `tools/build-single.mjs` (`node tools/build-single.mjs` regenerates it from `game/src/`). Same game, same code, 122 kB on disk.
+- **Banking horizon.** The world tilts against the roll (and zooms slightly) while the jet banks; sky, haze and floor are drawn with overscan so no black edge ever shows. A `?shot=bank` frozen state captures it.
+- **Boost FOV kick.** The focal length stretches when boosting (and eases in on motion) so speed is felt, not just read on the dial.
+- **Gamepad + haptics.** Left stick steers, RT/A boosts, LT/X brakes, Start pauses (standard mapping, `navigator.getGamepads()`); a short vibration fires on gold rings (14 ms) and hits (60 ms) on phones that support it.
+- **Settings survive reloads** (`localStorage` key `alizes.v4.settings`, only the mute flag for now) next to the existing records.
+- **Results card** now lists gold rings on their own row.
 
 ## Architecture
 
@@ -43,6 +52,9 @@ game/
     ui/
       screens.js      title, select, pause, results
 tests/                node --test (22 tests, no dependencies)
+tools/
+  build-single.mjs    bundles game/src into the standalone ../game.html
+game.html             built single-file game (file:// friendly)
 ```
 
 **Pure core.** `core/` holds no canvas and no clock: `step()` is a pure function returning a new state plus
@@ -76,7 +88,10 @@ Reference autopilot run per level (deterministic, `node` script):
 ## Play
 
 ```bash
-node serve.ts        # http://localhost:8080  (ES modules need http://, not file://)
+# the fastest way: double-click game.html (or drag it into a browser) — no server needed
+node tools/build-single.mjs   # rebuild game.html after editing game/src/
+
+node serve.ts        # http://localhost:8080  for the modular version (ES modules need http://)
 ```
 
 **Arrows / WASD / ZQSD** or **pointer drag**: steer · **Shift / Space**: boost · **Ctrl / X**: brake ·
@@ -92,7 +107,7 @@ node serve.ts        # http://localhost:8080  (ES modules need http://, not file
 | 4 | `?shot=end` | Results card, rank S, 47 875 |
 
 All four are real renders of `game/index.html` (no mock-ups). Other frozen states: `?shot=select`,
-`?shot=play&level=0|1|2`, `?shot=ring&level=0|1|2`, `?shot=end&level=0|1|2`.
+`?shot=bank`, `?shot=play&level=0|1|2`, `?shot=ring&level=0|1|2`, `?shot=end&level=0|1|2`.
 
 ## Build dossier
 

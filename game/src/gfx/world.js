@@ -118,7 +118,7 @@ function drawSky(ctx, cam, level, time) {
   const g = ctx.createLinearGradient(0, 0, 0, cam.hz + 40);
   for (const [stop, color] of level.sky) g.addColorStop(stop, color);
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, cam.W, cam.hz + 60);
+  ctx.fillRect(-220, -220, cam.W + 440, cam.hz + 300);
 
   // Sun: core, halo, soft rays.
   const sunX = cam.W * level.sun.x + cam.sx * 0.3;
@@ -225,7 +225,7 @@ function drawSky(ctx, cam, level, time) {
   hg.addColorStop(0.6, rgba(level.haze, 0.5));
   hg.addColorStop(1, rgba(level.haze, 0.8));
   ctx.fillStyle = hg;
-  ctx.fillRect(0, cam.hz - 46, cam.W, 120);
+  ctx.fillRect(-220, cam.hz - 46, cam.W + 440, 120);
 }
 
 // --- distant mesas: cheap parallax silhouettes --------------------------------------
@@ -566,7 +566,7 @@ function drawFloor(ctx, cam, level, time) {
   g.addColorStop(0.35, mixHex(level.floor[1], level.haze, 0.35));
   g.addColorStop(1, level.floor[0]);
   ctx.fillStyle = g;
-  ctx.fillRect(0, y0, cam.W, cam.H - y0 + 4);
+  ctx.fillRect(-220, y0, cam.W + 440, cam.H - y0 + 320);
 
   // Salt / rock plates: quads that stream toward the camera.
   const rng = mulberry32(level.seed + 7);
@@ -650,7 +650,7 @@ function drawFloor(ctx, cam, level, time) {
   dark.addColorStop(0, 'rgba(30,10,6,0)');
   dark.addColorStop(1, 'rgba(30,10,6,0.38)');
   ctx.fillStyle = dark;
-  ctx.fillRect(0, cam.H * 0.62, cam.W, cam.H * 0.38);
+  ctx.fillRect(-220, cam.H * 0.62, cam.W + 440, cam.H * 0.38 + 120);
 
   // Sun reflection column on the floor haze.
   ctx.save();

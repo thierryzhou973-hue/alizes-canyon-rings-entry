@@ -3,7 +3,7 @@
 import { LEVELS, createField, ensureField, pruneField } from './core/levels.js';
 import { createState, nearestRing, step, autopilot } from './core/physics.js';
 import { clamp, lerp, noise1 } from './core/mathx.js';
-import { makeCamera, drawWorld } from './gfx/world.js';
+import { makeCamera, drawWorld, FOCAL } from './gfx/world.js';
 import { drawPlane, drawContrails } from './gfx/plane.js';
 import { Bloom, PostFX, Popups, Bursts } from './gfx/fx.js';
 import { drawHud } from './gfx/hud.js';
@@ -46,6 +46,20 @@ const app = {
   quality: 'high',
   stats: { frames: 0, slow: 0 },
 };
+
+function loadSettings() {
+  try {
+    return JSON.parse(localStorage.getItem('alizes.v4.settings') || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem('alizes.v4.settings', JSON.stringify({ muted: app.muted }));
+  } catch { /* private mode */ }
+}
 
 function loadBests() {
   try {
@@ -127,6 +141,9 @@ function syncCamera(dt, exact = false) {
   cam.pitch = lerp(cam.pitch, s.pitch, k);
   cam.roll = lerp(cam.roll, s.roll, k);
   cam.hz = H * 0.455 + cam.pitch * 54 + cam.camY * 7;
+  // FOV kick: the world breathes wider while boosting, which is what sells the speed.
+  const over = Math.max(0, s.speed / s.cruise - 1);
+  cam.focal = lerp(cam.focal, FOCAL * (1 - (s.boosting ? 0.115 : 0) - over * 0.055), k);
   const sh = s.shake;
   cam.sx = noise1(app.time * 61.3) * 15 * sh + noise1(app.time * 23.1) * 5 * sh;
   cam.sy = noise1(app.time * 47.7) * 13 * sh;
@@ -147,6 +164,7 @@ function keyDown(e) {
   if (k === 'm' || k === 'M') {
     app.muted = !app.muted;
     app.audio.setMuted(app.muted);
+    saveSettings();
   }
   if (k === 'f' || k === 'F') toggleFullscreen();
   if (app.screen === 'title' || app.screen === 'select') {
@@ -257,8 +275,22 @@ function readInput() {
   }
   x = clamp(x, -1, 1);
   y = clamp(y, -1, 1);
-  const boost = k.has('shift') || k.has(' ') || keys.has('space');
-  const brake = k.has('control') || k.has('x');
+  let boost = k.has('shift') || k.has(' ') || keys.has('space');
+  let brake = k.has('control') || k.has('x');
+
+  // Gamepad: left stick steers, A/RT boosts, B/LT brakes.
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const gp of pads) {
+    if (!gp) continue;
+    const gx = gp.axes[0] || 0, gy = gp.axes[1] || 0;
+    if (Math.abs(gx) > 0.14) x += gx;
+    if (Math.abs(gy) > 0.14) y -= gy;
+    if ((gp.buttons[7] && gp.buttons[7].value > 0.3) || (gp.buttons[0] && gp.buttons[0].pressed)) boost = true;
+    if ((gp.buttons[6] && gp.buttons[6].value > 0.3) || (gp.buttons[1] && gp.buttons[1].pressed)) brake = true;
+    break;
+  }
+  x = clamp(x, -1, 1);
+  y = clamp(y, -1, 1);
   return { x, y, boost, brake };
 }
 
@@ -377,6 +409,7 @@ function handleEvents(events) {
       });
       if (e.gold) app.popups.add('ANNEAU D\u2019OR', px, py - 34, { color: '#ffd45c', size: 15, weight: 800, life: 1.3 });
       app.audio.ring(e.gold);
+      if (e.gold && navigator.vibrate) navigator.vibrate(14);
       s.shake = Math.min(1, s.shake + (e.gold ? 0.35 : 0.14));
       app.bursts.ring(W / 2, H * 0.47, {
         color: e.gold ? 'rgba(255,220,120,1)' : 'rgba(190,255,246,1)',
@@ -402,6 +435,7 @@ function handleEvents(events) {
         color: '#ff7b6b', size: 32, weight: 900, life: 1.1,
       });
       app.audio.hit();
+      if (navigator.vibrate) navigator.vibrate(60);
       app.bursts.sparks(W / 2, H * 0.56, 22, 'rgba(255,150,110,1)');
       app.bursts.ring(W / 2, H * 0.56, { color: 'rgba(255,120,90,1)', r0: 20, r1: 260, width: 8, life: 0.45 });
     }
@@ -456,10 +490,21 @@ function render() {
   app.bloom.begin();
   const nextRing = nearestRing(app.field, s.dist, 320);
   const view = { ...s, nextRingId: nextRing ? nextRing.id : -1 };
+
+  // Bank the world with the aircraft: the horizon tilts into turns, the jet and the
+  // HUD stay level. Overscan 1.16 covers the corners the rotation uncovers.
+  const bank = -cam.roll * 0.13;
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  ctx.rotate(bank);
+  ctx.scale(1.16, 1.16);
+  ctx.translate(-W / 2, -H / 2);
   drawWorld(ctx, cam, level, app.field, view, app.time, app.bloom.ctx);
+  if (app.screen !== 'title' && app.screen !== 'select') drawContrails(ctx, app.contrails);
+  app.bloom.composite(ctx, 0.5);
+  ctx.restore();
 
   if (app.screen !== 'title' && app.screen !== 'select') {
-    drawContrails(ctx, app.contrails);
     const p = planeScreen(s);
     drawPlane(ctx, {
       x: p.x, y: p.y, scale: p.scale, roll: s.roll, pitch: s.pitch,
@@ -468,8 +513,6 @@ function render() {
       damage: s.hits > 0 ? Math.min(1, s.hits * 0.3) : 0,
     });
   }
-
-  app.bloom.composite(ctx, 0.5);
 
   // speed streaks and atmosphere
   const speedFactor = clamp((s.speed / s.cruise - 0.55) * 1.15, 0, 1);
@@ -558,6 +601,13 @@ function setupShots() {
     startRun(clamp(lvl, 0, 2), { simulateSeconds: 26, silent: true });
     app.camera = makeCamera();
     syncCamera(1, true);
+  } else if (shot === 'bank') {
+    startRun(clamp(lvl, 0, 2), { simulateSeconds: 26, silent: true });
+    app.state.roll = -0.58;
+    app.camera = makeCamera();
+    syncCamera(1, true);
+    app.camera.roll = -0.58;
+    app.camera.focal = FOCAL * 0.94;
   } else if (shot === 'ring') {
     startRun(clamp(lvl, 0, 2), { silent: true });
     simulate(app.state, app.field, 24);
@@ -584,6 +634,9 @@ function setupShots() {
 }
 
 function boot() {
+  const saved = loadSettings();
+  app.muted = !!saved.muted;
+  app.audio.setMuted(app.muted);
   resize();
   app.fade = 0;
   app.post.setQuality('high');

@@ -34,3 +34,7 @@ recognisable landmark terrain, deterministic seed, offline file://.
   procedural WebAudio, bloom + post FX, title / select / pause / results screens.
 - 22 node --test unit tests; browser flow verified in headless Chromium 1280x720; 4 screenshots
   regenerated from ?shot=title|play|ring&level=2|end.
+
+## v4.1 — fichier unique + finitions (2026-12-19)
+- tools/build-single.mjs bundles game/src (12 modules) into root game.html (122 kB), classic script inlined — verified from file:// in headless Chromium: title → select → play → steer → results, no console error.
+- Horizon rolls with bank (overscan fills), boost FOV kick, gamepad + vibration, settings persistence, gold row in results; 22 unit tests pass; 4 screenshots regenerated; make.fun dossier text 123 666 B.

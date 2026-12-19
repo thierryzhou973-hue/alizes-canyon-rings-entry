@@ -318,13 +318,14 @@ export function drawResults(ctx, cam, app) {
 
   const rows = [
     ['Anneaux traversés', `${r.rings}`, rk],
+    ['Anneaux d\u2019or', `${r.golds}`, r.golds ? GOLD : 'rgba(255,255,255,0.4)'],
     ['Frôlements', `${r.grazes}`, '#ffffff'],
     ['Anneaux ratés', `${r.misses}`, r.misses ? '#ff9a8f' : '#ffffff'],
     ['Roche touchée', `${r.hits}`, r.hits ? '#ff9a8f' : '#ffffff'],
     ['Bonus de chaîne', `+${fmt(r.bonus)}`, r.bonus >= 0 ? '#9ff5e8' : '#ff9a8f'],
   ];
   rows.forEach(([k, v, color], i) => {
-    const yy = py + 252 + i * 26;
+    const yy = py + 250 + i * 25;
     label(ctx, k, px + 300, yy, { size: 13, weight: 500, color: 'rgba(255,255,255,0.55)' });
     label(ctx, v, px + panelW - 44, yy, { size: 14, weight: 700, align: 'right', color });
   });
@@ -360,6 +361,6 @@ export function computeResults(app, state) {
   const par = parFor(app.levelIndex);
   return {
     score, bonus, rank: rankFor(score, par),
-    rings: state.rings, grazes: state.grazes, misses: state.misses, hits: state.hits,
+    rings: state.rings, golds: state.golds, grazes: state.grazes, misses: state.misses, hits: state.hits,
   };
 }

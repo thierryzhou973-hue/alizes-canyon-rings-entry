@@ -1,5 +1,27 @@
 # ALIZÉS — changelog
 
+## v4.1 — 2026-12-19
+
+« Encore meilleur » + « je veux sa marche dans un fichier game.html ».
+
+- **Fichier unique `game.html`** (122 465 octets) : `tools/build-single.mjs` assemble les
+  12 modules ES en un registre maison (`__defs` / `__require`, portée par module), script
+  classique inliné dans le HTML. S'ouvre en double-clic (`file://`), sans serveur ni CORS.
+  Vérifié en Chromium headless sur `file://` : titre → sélection → vol → pilotage → résultats,
+  zéro erreur console, zéro `pageerror`.
+- **Horizon qui roule** : le monde (ciel, sol, parois, brume, bloom, traînées) pivote contre le
+  roulis (`-roll × 0,13`) avec léger zoom (1,16) ; fonds dessinés en overscan pour ne jamais
+  découvrir de bord noir. Capture gelée `?shot=bank`.
+- **Coup de FOV au boost** : la focale s'allonge (`+11,5 %` en boost, `+5,5 %` au-delà de la
+  vitesse de croisière), lissée — la vitesse se sent.
+- **Manette** : stick gauche pour piloter, RT/A boost, LT/X frein, Start pause
+  (`navigator.getGamepads()`, mapping standard).
+- **Retour haptique** : vibration 14 ms sur anneau d'or, 60 ms sur impact roche.
+- **Réglages persistants** : `localStorage` `alizes.v4.settings` (sourdine ; M enregistre).
+- **Carte de résultats** : ligne « Anneaux d'or » ajoutée.
+- Tests : 22/22 (`node --test`). Dossier make.fun : texte 123 666 B ≤ 163 840, 4 captures
+  régénérées (97,6 / 99,9 / 113,2 / 54,5 Ko).
+
 ## v4.0 — 2026-12-19
 
 Refonte complète (« refonte complète, jeu AAA ») : le jeu quitte le canvas 2D plat pour une

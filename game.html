@@ -1,0 +1,3679 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#05070d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23070d18'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%23ffb45c' stroke-width='7'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%232ff0e0'/%3E%3C/svg%3E">
+<title>ALIZÉS · Canyon of Rings — fichier unique</title>
+<meta name="description" content="ALIZÉS — trois descentes de pilotage au-dessus d'un canyon d'anneaux. Jeu navigateur hors-ligne, clavier, souris ou tactile.">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #05070d;
+    overflow: hidden;
+    font-family: "Inter", "Helvetica Neue", system-ui, -apple-system, sans-serif;
+    color: #eaf4f7;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #stage {
+    position: fixed; inset: 0;
+    display: grid; place-items: center;
+    background: radial-gradient(circle at 50% 45%, #0b1424 0%, #05070d 65%);
+  }
+  canvas#game {
+    display: block;
+    max-width: 100%; max-height: 100%;
+    touch-action: none;
+    outline: none;
+    box-shadow: 0 30px 120px rgba(0,0,0,0.75), 0 0 0 1px rgba(255,255,255,0.05);
+    border-radius: 2px;
+  }
+  #fallback {
+    position: fixed; inset: 0; display: none;
+    place-items: center; text-align: center; padding: 32px;
+    font-size: 15px; line-height: 1.6; color: #9fb2c4;
+  }
+  #fallback strong { display: block; font-size: 20px; color: #eaf4f7; margin-bottom: 8px; }
+  noscript #fallback { display: grid; }
+  #rotate {
+    display: none; position: fixed; left: 0; right: 0; bottom: 18px;
+    text-align: center; font-size: 13px; letter-spacing: 1.4px;
+    color: rgba(234,244,247,0.72); pointer-events: none;
+  }
+  @media (orientation: portrait) and (max-width: 760px) {
+    #rotate { display: block; }
+  }
+</style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="game" width="1280" height="720" aria-label="ALIZÉS, jeu de pilotage à travers des anneaux"></canvas>
+  </div>
+  <div id="rotate">TOURNE TON TÉLÉPHONE POUR PILOTER À L’HORIZONTALE</div>
+  <noscript>
+    <div id="fallback"><div><strong>JavaScript requis</strong>ALIZÉS est un jeu qui tourne entièrement dans le navigateur.</div></div>
+  </noscript>
+  <script>
+(function () {
+'use strict';
+const __defs = Object.create(null);
+const __cache = Object.create(null);
+function __require(id) {
+  const hit = __cache[id];
+  if (hit) return hit;
+  const def = __defs[id];
+  if (!def) throw new Error('module inconnu: ' + id);
+  const ex = {};
+  __cache[id] = ex;
+  def(ex, __require);
+  return ex;
+}
+// ── core/mathx.js ──
+__defs["core/mathx.js"] = function (__exports, __require) {
+// Small maths used by every other module. Deterministic, no DOM.
+const TAU = Math.PI * 2;
+
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const smoothstep = (t) => {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+};
+const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+
+/** mulberry32: small, fast, reproducible PRNG (same sequence on every run). */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function next() {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Stable pseudo-noise in [-1, 1] from a scalar: used for camera shake and flicker. */
+function noise1(x) {
+  const s = Math.sin(x * 12.9898) * 43758.5453;
+  return (s - Math.floor(s)) * 2 - 1;
+}
+
+/** Attempt to convert "#rrggbb" to {r,g,b}; returns null when the input is not hex. */
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+
+/** Mix two "#rrggbb" colours; t = 0 gives a, t = 1 gives b. */
+function mixHex(a, b, t) {
+  const ca = hexToRgb(a), cb = hexToRgb(b);
+  if (!ca || !cb) return a;
+  const k = clamp(t, 0, 1);
+  const r = Math.round(lerp(ca.r, cb.r, k));
+  const g = Math.round(lerp(ca.g, cb.g, k));
+  const bl = Math.round(lerp(ca.b, cb.b, k));
+  return `rgb(${r},${g},${bl})`;
+}
+
+/** rgba() string from "#rrggbb" plus alpha. */
+function rgba(hex, alpha) {
+  const c = hexToRgb(hex);
+  if (!c) return hex;
+  return `rgba(${c.r},${c.g},${c.b},${clamp(alpha, 0, 1)})`;
+}
+
+__exports.TAU = TAU;
+__exports.clamp = clamp;
+__exports.lerp = lerp;
+__exports.smoothstep = smoothstep;
+__exports.easeOutCubic = easeOutCubic;
+__exports.mulberry32 = mulberry32;
+__exports.noise1 = noise1;
+__exports.hexToRgb = hexToRgb;
+__exports.mixHex = mixHex;
+__exports.rgba = rgba;
+
+};
+// ── core/levels.js ──
+__defs["core/levels.js"] = function (__exports, __require) {
+// Three hand-tuned levels plus the deterministic ring field that feeds them.
+// Pure data and pure functions: no canvas, no DOM, tested by tests/levels.test.mjs.
+//
+// World convention: the plane flies toward +Z, the camera sits at z = 0 and the
+// camera offset (camX lateral, camY vertical, up positive) is what the player steers.
+// A ring at depth d = z - dist has offset (ox, oy) from the flight axis.
+const { clamp, mulberry32 } = __require("core/mathx.js");
+
+const RING_R = 2.35;          // ring radius, world units
+const LANE = { x: 3.6, y: 2.4 }; // camera limits, world units
+const RING_X = 2.55;                 // rings never stray past this, so they stay inside the canyon
+
+const LEVELS = [
+  {
+    id: 'canyon',
+    number: 1,
+    title: 'Canyon of Rings',
+    subtitle: 'Dawn over the red canyon',
+    seed: 1101,
+    timeLimit: 90,
+    cruise: 40,
+    difficulty: 1,
+    sky: [
+      [0, '#080a24'], [0.22, '#3a1450'], [0.44, '#8d2a4e'],
+      [0.62, '#d1483a'], [0.78, '#f5813c'], [0.92, '#ffb457'], [1, '#ffd987'],
+    ],
+    fog: '#e2703f',
+    haze: '#ffb066',
+    sun: { x: 0.18, y: 0.30, r: 0.085, core: '#fff6cf', halo: '#ffb45a' },
+    rock: ['#4d1029', '#6b1730', '#8c2233', '#ad3231', '#c94730', '#e06436', '#f08744'],
+    rockLight: '#ffc27a',
+    rockDark: '#2c0716',
+    floor: ['#d96a33', '#a83a26', '#5d1719'],
+    salt: '#fff8e8',
+    saltShade: '#eadcc6',
+    river: ['#04303d', '#0d8f9e', '#37e6d6', '#c9fffa'],
+    ring: { body: '#6b3a0c', lit: '#ffd15c', spark: '#fff6d0', light: '#ffb45c' },
+    stars: 0.55,
+    aurora: false,
+    goldChance: 0.1,
+    speedSense: 1,
+  },
+  {
+    id: 'salt',
+    number: 2,
+    title: 'Salt Mirror',
+    subtitle: 'Noon on the white flats',
+    seed: 2202,
+    timeLimit: 85,
+    cruise: 46,
+    difficulty: 1.25,
+    sky: [
+      [0, '#0d2a55'], [0.3, '#2f6fa6'], [0.55, '#67a8c9'],
+      [0.72, '#a8d5e2'], [0.88, '#dcf1f2'], [1, '#f4fbfa'],
+    ],
+    fog: '#cfe6ee',
+    haze: '#eaf7f8',
+    sun: { x: 0.5, y: 0.16, r: 0.055, core: '#ffffff', halo: '#ffe9b0' },
+    rock: ['#3a5a74', '#4d7794', '#6b96ae', '#8fb4c6', '#b3ccd8', '#d3e4ea', '#eaf4f6'],
+    rockLight: '#ffffff',
+    rockDark: '#1d3346',
+    floor: ['#f7fdfd', '#dceef2', '#a9cbd8'],
+    salt: '#ffffff',
+    saltShade: '#cfe6ee',
+    river: ['#12586b', '#2f97a8', '#7fdbdd', '#f0ffff'],
+    ring: { body: '#8a5a10', lit: '#ffd86b', spark: '#fffbe8', light: '#ff8a5c' },
+    stars: 0,
+    aurora: false,
+    goldChance: 0.14,
+    speedSense: 1.1,
+  },
+  {
+    id: 'night',
+    number: 3,
+    title: 'Night Descent',
+    subtitle: 'Bioluminescent water, no moon',
+    seed: 3303,
+    timeLimit: 95,
+    cruise: 50,
+    difficulty: 1.5,
+    sky: [
+      [0, '#01030a'], [0.25, '#061029'], [0.48, '#0a1c3f'],
+      [0.66, '#13264f'], [0.82, '#1b3a63'], [1, '#2b5a7a'],
+    ],
+    fog: '#123a5c',
+    haze: '#3f8fb0',
+    sun: { x: 0.78, y: 0.22, r: 0.035, core: '#eaf6ff', halo: '#7fb8ff' },
+    rock: ['#0a1226', '#111c38', '#182a4c', '#22385f', '#2c4772', '#3a5a86', '#4b7099'],
+    rockLight: '#8fd8ff',
+    rockDark: '#02060f',
+    floor: ['#0d2240', '#0a1730', '#050b1a'],
+    salt: '#12354e',
+    saltShade: '#0b2236',
+    river: ['#021a2a', '#0a5a7a', '#2ff0e0', '#d8fffb'],
+    ring: { body: '#0d3a4a', lit: '#3ef0e0', spark: '#f0fffe', light: '#ff5fa8' },
+    stars: 1.6,
+    aurora: true,
+    goldChance: 0.12,
+    speedSense: 1.25,
+  },
+];
+
+function levelAt(index) {
+  return LEVELS[clamp(index, 0, LEVELS.length - 1)];
+}
+
+/** The intended flight line at depth z: smooth, so consecutive rings stay reachable. */
+function pathAt(level, z) {
+  const s = level.seed * 0.01;
+  const x = 2.05 * Math.sin(z * 0.028 + s) + 1.15 * Math.sin(z * 0.011 + s * 2.1 + 1.7);
+  const y = 0.95 * Math.sin(z * 0.021 + s * 1.7 + 0.6) + 0.35 * Math.sin(z * 0.047 + s);
+  return { x: clamp(x, -LANE.x + 1.4, LANE.x - 1.4), y: clamp(y, -LANE.y + 1.1, LANE.y - 1.1) };
+}
+
+function createField(level, seed = level.seed) {
+  return { rings: [], hazards: [], nextZ: 62, index: 0, rng: mulberry32(seed) };
+}
+
+/** How far apart rings sit, in world units: it tightens as the run goes on. */
+function ringGap(level, index) {
+  const ramp = clamp(index / 26, 0, 1);
+  const base = 74 - 26 * ramp;
+  return base / level.difficulty;
+}
+
+/** Fill the field up to `uptoZ`. Deterministic in (level, seed, uptoZ). */
+function ensureField(field, level, uptoZ) {
+  const rng = field.rng;
+  let guard = 0;
+  while (field.nextZ < uptoZ && guard++ < 4000) {
+    const z = field.nextZ;
+    const p = pathAt(level, z);
+    const jitter = (rng() - 0.5) * 0.5;
+    const r = RING_R;
+    field.rings.push({
+      id: field.index,
+      z,
+      ox: clamp(p.x + jitter, -RING_X, RING_X),
+      oy: clamp(p.y + (rng() - 0.5) * 0.35, -LANE.y + 0.9, LANE.y - 0.9),
+      r,
+      gold: rng() < level.goldChance,
+      judged: false,
+      result: null,        // 'thread' | 'graze' | 'miss'
+    });
+    // A hazard now and then, always off the intended line so the run stays fair.
+    if (field.index > 3 && rng() < 0.34) {
+      const side = rng() < 0.5 ? -1 : 1;
+      const off = 3.4 + rng() * 1.2;
+      const hz = z + ringGap(level, field.index) * (0.35 + rng() * 0.3);
+      const hp = pathAt(level, hz);
+      let ox = hp.x + side * off;
+      const limit = 5.0;
+      if (ox > limit) ox = limit;
+      if (ox < -limit) ox = -limit;
+      // If clamping dragged the hazard back onto the fairway, drop it entirely.
+      if (Math.abs(ox - hp.x) > 2.6) {
+        field.hazards.push({
+          id: field.index,
+          z: hz,
+          ox,
+          oy: clamp(hp.y + (rng() - 0.5) * 1.0, -LANE.y - 0.4, LANE.y + 0.4),
+          w: 0.55 + rng() * 0.35,
+          h: 1.1 + rng() * 1.5,
+          hit: false,
+        });
+      }
+    }
+    field.nextZ += ringGap(level, field.index);
+    field.index += 1;
+  }
+  return field;
+}
+
+/** Drop what is safely behind the plane so the arrays stay small over a long run. */
+function pruneField(field, dist) {
+  if (field.rings.length > 64) field.rings = field.rings.filter((r) => r.z > dist - 40);
+  if (field.hazards.length > 64) field.hazards = field.hazards.filter((h) => h.z > dist - 40);
+  return field;
+}
+
+__exports.RING_R = RING_R;
+__exports.LANE = LANE;
+__exports.LEVELS = LEVELS;
+__exports.levelAt = levelAt;
+__exports.pathAt = pathAt;
+__exports.createField = createField;
+__exports.ringGap = ringGap;
+__exports.ensureField = ensureField;
+__exports.pruneField = pruneField;
+
+};
+// ── core/scoring.js ──
+__defs["core/scoring.js"] = function (__exports, __require) {
+// Score, combo and rank rules. Pure functions so the balance is testable without a browser.
+const { clamp } = __require("core/mathx.js");
+
+const RING_POINTS = 100;
+const GOLD_POINTS = 220;
+const GRAZE_POINTS = 30;
+const TIME_PER_RING = 1.45;
+const TIME_PER_GOLD = 2.5;
+const TIME_PER_HIT = 3.2;
+const BOOST_PER_RING = 0.16;
+const BOOST_PER_GRAZE = 0.07;
+
+/** Combo 0-2 → x1, 3-5 → x2, 6-8 → x3 … capped at x8. */
+function multiplier(combo) {
+  return 1 + Math.min(7, Math.floor(combo / 3));
+}
+
+/** Points for threading a ring at the current combo. */
+function ringScore(combo, gold) {
+  return (gold ? GOLD_POINTS : RING_POINTS) * multiplier(combo);
+}
+
+/** Points for a near-miss; it extends the chain without paying full price. */
+function grazeScore(combo) {
+  return GRAZE_POINTS * multiplier(combo);
+}
+
+/** Rank from score, normalised by the level's par. */
+function rankFor(score, par) {
+  const ratio = score / par;
+  if (ratio >= 1.35) return 'S';
+  if (ratio >= 1.0) return 'A';
+  if (ratio >= 0.68) return 'B';
+  if (ratio >= 0.4) return 'C';
+  return 'D';
+}
+
+const PAR = [26000, 43000, 66000];
+
+function parFor(levelIndex) {
+  return PAR[clamp(levelIndex, 0, PAR.length - 1)];
+}
+
+/** End-of-run bonus: rewards a clean run and a long chain. */
+function runBonus({ rings, misses, bestCombo, hits }) {
+  const clean = Math.max(0, rings - misses);
+  return Math.round(clean * 40 + bestCombo * 55 - hits * 120);
+}
+
+/** 0..1 progress through a level, for the HUD bar. */
+function levelProgress(dist, target) {
+  return clamp(dist / target, 0, 1);
+}
+
+/** Distance a level asks for; about timeLimit seconds of cruise. */
+function levelDistance(level) {
+  return level.timeLimit * level.cruise * 0.92;
+}
+
+__exports.RING_POINTS = RING_POINTS;
+__exports.GOLD_POINTS = GOLD_POINTS;
+__exports.GRAZE_POINTS = GRAZE_POINTS;
+__exports.TIME_PER_RING = TIME_PER_RING;
+__exports.TIME_PER_GOLD = TIME_PER_GOLD;
+__exports.TIME_PER_HIT = TIME_PER_HIT;
+__exports.BOOST_PER_RING = BOOST_PER_RING;
+__exports.BOOST_PER_GRAZE = BOOST_PER_GRAZE;
+__exports.multiplier = multiplier;
+__exports.ringScore = ringScore;
+__exports.grazeScore = grazeScore;
+__exports.rankFor = rankFor;
+__exports.PAR = PAR;
+__exports.parFor = parFor;
+__exports.runBonus = runBonus;
+__exports.levelProgress = levelProgress;
+__exports.levelDistance = levelDistance;
+
+};
+// ── core/physics.js ──
+__defs["core/physics.js"] = function (__exports, __require) {
+// Flight physics and collision judgement. Pure: no canvas, no clock, no randomness.
+// `step` takes a state and returns { state, events } so the whole game can be
+// replayed from a seed in tests (tests/physics.test.mjs).
+const { clamp, lerp } = __require("core/mathx.js");
+const { LANE, RING_R } = __require("core/levels.js");
+const { BOOST_PER_GRAZE, BOOST_PER_RING, TIME_PER_GOLD, TIME_PER_HIT, TIME_PER_RING, grazeScore, levelDistance, multiplier, ringScore } = __require("core/scoring.js");
+
+function createState(level, field) {
+  return {
+    levelId: level.id,
+    dist: 0,
+    prevDist: 0,
+    prevCamX: 0,
+    prevCamY: 0,
+    camX: 0,
+    camY: 0,
+    roll: 0,
+    pitch: 0,
+    speed: level.cruise * 0.55,
+    cruise: level.cruise,
+    boost: 0.55,
+    heat: 0,
+    boosting: false,
+    timeLeft: level.timeLimit,
+    goal: levelDistance(level),
+    score: 0,
+    combo: 0,
+    bestCombo: 0,
+    rings: 0,
+    golds: 0,
+    grazes: 0,
+    misses: 0,
+    hits: 0,
+    over: false,
+    elapsed: 0,
+    shake: 0,
+    flash: 0,
+    hitFlash: 0,
+  };
+}
+
+const APPROACH_LAT = 6.4;   // world units / second of pure lateral travel
+const APPROACH_VERT = 4.3;
+const SPEED_RESPONSE = 1.9; // how fast the airframe chases its target speed
+
+/**
+ * Advance the flight by dt seconds.
+ * @param {object} s previous state (not mutated)
+ * @param {{x:number,y:number,boost:boolean,brake:boolean}} input steering in -1..1
+ * @param {number} dt seconds, already clamped by the caller
+ * @param {object} level level definition
+ * @param {object} field ring/hazard field (mutated only for judging flags)
+ */
+function step(s, input, dt, level, field) {
+  const n = { ...s };
+  const ev = [];
+  n.prevDist = s.dist;
+  n.prevCamX = s.camX;
+  n.prevCamY = s.camY;
+  n.elapsed = s.elapsed + dt;
+
+  // --- engine ---------------------------------------------------------------
+  const wantsBoost = !!input.boost && s.heat < 0.98 && s.boost > 0.02 && !s.over;
+  n.boosting = wantsBoost;
+  const target = s.over ? 0 : wantsBoost
+    ? s.cruise * 1.85
+    : input.brake ? s.cruise * 0.62 : s.cruise;
+  const k = 1 - Math.exp(-dt * SPEED_RESPONSE);
+  n.speed = lerp(s.speed, target, k);
+  if (n.speed < 0.01 && s.over) n.speed = 0;
+
+  if (wantsBoost) {
+    n.boost = clamp(s.boost - dt * 0.42, 0, 1);
+    n.heat = clamp(s.heat + dt * 0.30, 0, 1);
+  } else {
+    n.heat = clamp(s.heat - dt * 0.34, 0, 1);
+    n.boost = clamp(s.boost + dt * 0.03, 0, 1);
+  }
+
+  // --- attitude -------------------------------------------------------------
+  const ax = clamp(input.x, -1, 1);
+  const ay = clamp(input.y, -1, 1);
+  n.camX = clamp(s.camX + ax * APPROACH_LAT * dt * (1 + (n.speed / s.cruise - 1) * 0.15), -LANE.x, LANE.x);
+  n.camY = clamp(s.camY + ay * APPROACH_VERT * dt, -LANE.y, LANE.y);
+  n.roll = lerp(s.roll, ax * 0.62, 1 - Math.exp(-dt * 9));
+  n.pitch = lerp(s.pitch, ay * 0.42, 1 - Math.exp(-dt * 7));
+
+  // --- forward motion -------------------------------------------------------
+  n.dist = s.dist + n.speed * dt;
+
+  // --- judgement ------------------------------------------------------------
+  const span = n.dist - s.dist;
+  const at = (z) => (span <= 1e-9 ? 1 : clamp((z - s.dist) / span, 0, 1));
+  const crossX = (t) => lerp(s.camX, n.camX, t);
+  const crossY = (t) => lerp(s.camY, n.camY, t);
+
+  for (const ring of field.rings) {
+    if (ring.judged) continue;
+    if (ring.z <= s.dist) continue;           // already behind us at the start of the step
+    if (ring.z > n.dist + 0.001) continue;     // still ahead
+    const t = at(ring.z);
+    const dx = crossX(t) - ring.ox;
+    const dy = crossY(t) - ring.oy;
+    const d = Math.hypot(dx, dy);
+    const gold = !!ring.gold;
+    if (d <= ring.r * 0.90) {
+      ring.judged = true;
+      ring.result = 'thread';
+      const pts = ringScore(n.combo, gold);
+      n.score += pts;
+      n.combo += 1;
+      n.bestCombo = Math.max(n.bestCombo, n.combo);
+      n.rings += 1;
+      if (gold) n.golds += 1;
+      n.timeLeft += gold ? TIME_PER_GOLD : TIME_PER_RING;
+      n.boost = clamp(n.boost + BOOST_PER_RING, 0, 1);
+      n.flash = 1;
+      ev.push({ type: 'thread', ring, points: pts, gold, x: ring.ox, y: ring.oy, z: ring.z, mult: multiplier(n.combo) });
+    } else if (d <= ring.r * 1.62) {
+      ring.judged = true;
+      ring.result = 'graze';
+      const pts = grazeScore(n.combo);
+      n.score += pts;
+      n.combo += 1;
+      n.bestCombo = Math.max(n.bestCombo, n.combo);
+      n.grazes += 1;
+      n.boost = clamp(n.boost + BOOST_PER_GRAZE, 0, 1);
+      ev.push({ type: 'graze', ring, points: pts, x: (ring.ox + crossX(t)) / 2, y: (ring.oy + crossY(t)) / 2, z: ring.z });
+    } else {
+      ring.judged = true;
+      ring.result = 'miss';
+      n.misses += 1;
+      if (n.combo >= 3) ev.push({ type: 'chainLost', combo: n.combo });
+      n.combo = 0;
+      ev.push({ type: 'miss', ring, x: ring.ox, y: ring.oy, z: ring.z });
+      break;
+    }
+  }
+
+  for (const hz of field.hazards) {
+    if (hz.hit) continue;
+    if (hz.z <= s.dist || hz.z > n.dist + 0.001) continue;
+    const t = at(hz.z);
+    const dx = Math.abs(crossX(t) - hz.ox);
+    const dy = Math.abs(crossY(t) - hz.oy);
+    if (dx < hz.w + 0.28 && dy < hz.h * 0.55 + 0.3) {
+      hz.hit = true;
+      hz.struckAt = n.elapsed;
+      n.hits += 1;
+      n.combo = 0;
+      n.timeLeft -= TIME_PER_HIT;
+      n.speed = Math.max(n.speed * 0.55, 12);
+      n.shake = Math.min(1, n.shake + 1);
+      n.hitFlash = 1;
+      ev.push({ type: 'hit', hazard: hz, x: hz.ox, y: hz.oy, z: hz.z, penalty: TIME_PER_HIT });
+    }
+  }
+
+  // --- clock and arrival ----------------------------------------------------
+  n.timeLeft = Math.max(0, n.timeLeft - dt);
+  if (n.timeLeft <= 0 || n.dist >= s.goal) n.over = true;
+
+  n.shake = Math.max(0, n.shake - dt * 2.6);
+  n.flash = Math.max(0, n.flash - dt * 3.2);
+  n.hitFlash = Math.max(0, n.hitFlash - dt * 1.6);
+  return { state: n, events: ev };
+}
+
+/** A ring counts as threadable for the autopilot used by the attract screen. */
+function nearestRing(field, dist, lookahead = 240) {
+  let best = null;
+  let bestZ = Infinity;
+  for (const r of field.rings) {
+    if (r.judged || r.z <= dist) continue;
+    if (r.z - dist > lookahead) continue;
+    if (r.z < bestZ) { bestZ = r.z; best = r; }
+  }
+  return best;
+}
+
+/** Steering that flies through the next ring. Used by the title-screen demo. */
+function autopilot(state, field) {
+  const target = nearestRing(field, state.dist);
+  if (!target) return { x: 0, y: 0, boost: false, brake: false };
+  const lead = clamp((target.z - state.dist) / 150, 0.2, 1);
+  const dx = target.ox - state.camX;
+  const dy = target.oy - state.camY;
+  return {
+    x: clamp(dx * 1.6 * (1.2 - lead), -1, 1),
+    y: clamp(dy * 1.5 * (1.2 - lead), -1, 1),
+    boost: false,
+    brake: false,
+  };
+}
+
+
+
+__exports.createState = createState;
+__exports.step = step;
+__exports.nearestRing = nearestRing;
+__exports.autopilot = autopilot;
+__exports.RING_R = RING_R;
+
+};
+// ── gfx/draw.js ──
+__defs["gfx/draw.js"] = function (__exports, __require) {
+// Drawing primitives shared by every renderer: rounded rectangles, text with letter
+// spacing, cached gradients, soft glows. No game state in here.
+const W = 1280;
+const H = 720;
+
+function roundRect(ctx, x, y, w, h, r) {
+  const k = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + k, y);
+  ctx.lineTo(x + w - k, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + k);
+  ctx.lineTo(x + w, y + h - k);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - k, y + h);
+  ctx.lineTo(x + k, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - k);
+  ctx.lineTo(x, y + k);
+  ctx.quadraticCurveTo(x, y, x + k, y);
+  ctx.closePath();
+}
+
+function poly(ctx, points, close = true) {
+  ctx.beginPath();
+  for (let i = 0; i < points.length; i += 1) {
+    const p = points[i];
+    if (i === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  }
+  if (close) ctx.closePath();
+}
+
+function label(ctx, str, x, y, opts = {}) {
+  const size = opts.size || 16;
+  const weight = opts.weight || 600;
+  const family = opts.family || '"Inter", "Helvetica Neue", system-ui, sans-serif';
+  ctx.save();
+  ctx.font = `${weight} ${size}px ${family}`;
+  ctx.textAlign = opts.align || 'left';
+  ctx.textBaseline = opts.baseline || 'alphabetic';
+  if (opts.letter) ctx.letterSpacing = `${opts.letter}px`;
+  if (opts.shadow) {
+    ctx.shadowColor = opts.shadow;
+    ctx.shadowBlur = opts.shadowBlur ?? 12;
+    ctx.shadowOffsetY = opts.shadowY ?? 0;
+  }
+  ctx.fillStyle = opts.color || '#fff';
+  if (opts.alpha !== undefined) ctx.globalAlpha *= opts.alpha;
+  ctx.fillText(str, x, y);
+  ctx.restore();
+}
+
+/** Text width with the same font settings as label(), for auto-sized plates. */
+function measure(ctx, str, size, weight = 600, family = '"Inter", "Helvetica Neue", system-ui, sans-serif', letter = 0) {
+  ctx.save();
+  ctx.font = `${weight} ${size}px ${family}`;
+  if (letter) ctx.letterSpacing = `${letter}px`;
+  const w = ctx.measureText(str).width;
+  ctx.restore();
+  return w;
+}
+
+function glowDot(ctx, x, y, r, color, alpha = 1) {
+  if (r <= 0.2) return;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, color);
+  g.addColorStop(0.35, color);
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** Draw a string of digits with tabular spacing so counters do not jitter. */
+function tabular(ctx, str, x, y, size, weight, color, align = 'right') {
+  ctx.save();
+  ctx.font = `${weight} ${size}px "SF Mono", "JetBrains Mono", ui-monospace, monospace`;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = color;
+  ctx.fillText(str, x, y);
+  ctx.restore();
+}
+
+__exports.W = W;
+__exports.H = H;
+__exports.roundRect = roundRect;
+__exports.poly = poly;
+__exports.label = label;
+__exports.measure = measure;
+__exports.glowDot = glowDot;
+__exports.tabular = tabular;
+
+};
+// ── gfx/world.js ──
+__defs["gfx/world.js"] = function (__exports, __require) {
+// The world: sky, canyon, water, rings, hazards. A hand-rolled perspective projection
+// instead of a 3D engine, because an entry has to stay one folder of static files.
+const { clamp, lerp, mixHex, mulberry32, rgba, smoothstep, TAU } = __require("core/mathx.js");
+const { RING_R, pathAt } = __require("core/levels.js");
+const { glowDot, poly } = __require("gfx/draw.js");
+
+const FLOOR = -1.95;
+const FOCAL = 900;
+
+function makeCamera() {
+  return {
+    focal: FOCAL,
+    camX: 0, camY: 0, dist: 0,
+    pitch: 0, roll: 0,
+    hz: 720 * 0.455,
+    sx: 0, sy: 0,
+    W: 1280, H: 720,
+  };
+}
+
+function project(cam, x, y, z) {
+  const d = z - cam.dist;
+  if (d < 0.75) return null;
+  const s = cam.focal / d;
+  return {
+    x: cam.W / 2 + (x - cam.camX) * s + cam.sx,
+    y: cam.hz + (cam.camY - y) * s + cam.sy,
+    s,
+    d,
+  };
+}
+
+/** Canyon wall inner face at depth z, for side = -1 (left) or +1 (right). */
+function wallInset(level, z, side) {
+  const s = level.seed * 0.013 + (side > 0 ? 2.1 : 0.4);
+  return 10.4
+    + 1.75 * Math.sin(z * 0.0165 + s)
+    + 0.7 * Math.sin(z * 0.0405 + s * 1.7)
+    + 1.15 * Math.sin(z * 0.0083 + s * 0.6);
+}
+
+function wallTop(level, z, side) {
+  const s = level.seed * 0.009 + (side > 0 ? 1.4 : 3.7);
+  return 5.6
+    + 1.05 * Math.sin(z * 0.021 + s)
+    + 0.6 * Math.sin(z * 0.047 + s * 2.3)
+    + 0.42 * Math.sin(z * 0.099 + s)
+    + 0.26 * Math.sin(z * 0.181 + s * 3.1);
+}
+
+const riverX = (level, z) => 2.35 * Math.sin(z * 0.0125 + level.seed * 0.01) + 1.05 * Math.sin(z * 0.028 + 1.7);
+const riverW = (z) => 1.12 + 0.34 * Math.sin(z * 0.019 + 0.9) + 0.16 * Math.sin(z * 0.057 + 2.4);
+
+// --- palettes cached per level (string building per pixel would be far too slow) ----
+const rampCache = new WeakMap();
+
+function rampFor(level) {
+  let r = rampCache.get(level);
+  if (r) return r;
+  const fogSteps = 14;
+  const bands = 16;
+  const rock = [];
+  for (let b = 0; b < bands; b += 1) {
+    const t = b / (bands - 1);
+    const idx = t * (level.rock.length - 1);
+    const i0 = Math.floor(idx);
+    const i1 = Math.min(level.rock.length - 1, i0 + 1);
+    const base = mixHex(level.rock[i0], level.rock[i1], idx - i0);
+    const row = [];
+    for (let f = 0; f < fogSteps; f += 1) {
+      row.push(mixHex(base, level.haze, (f / (fogSteps - 1)) ** 1.35 * 0.92));
+    }
+    rock.push(row);
+  }
+  const floor = [];
+  for (let f = 0; f < fogSteps; f += 1) {
+    floor.push(mixHex(level.floor[0], level.haze, (f / (fogSteps - 1)) ** 1.2 * 0.95));
+  }
+  r = { rock, floor, fogSteps, bands };
+  rampCache.set(level, r);
+  return r;
+}
+
+const fogIndex = (d) => clamp(Math.floor((1 - Math.exp(-d / 210)) * 13), 0, 13);
+const rockColor = (level, y, d) => {
+  const r = rampFor(level);
+  const band = clamp(Math.floor(((y - FLOOR) / 9) * r.bands), 0, r.bands - 1);
+  return r.rock[band][fogIndex(d)];
+};
+
+// --- stars & clouds, generated once per level --------------------------------------
+const skyCache = new WeakMap();
+
+function skyFor(level) {
+  let c = skyCache.get(level);
+  if (c) return c;
+  const rng = mulberry32(level.seed ^ 0x9e3779b9);
+  const stars = [];
+  const count = Math.round(150 * clamp(level.stars, 0, 2));
+  for (let i = 0; i < count; i += 1) {
+    stars.push({
+      x: rng(), y: rng() * 0.62, r: 0.4 + rng() * 1.5, a: 0.25 + rng() * 0.7, ph: rng() * TAU,
+    });
+  }
+  const clouds = [];
+  for (let i = 0; i < 16; i += 1) {
+    clouds.push({
+      x: rng(), y: 0.06 + rng() * 0.4, w: 0.12 + rng() * 0.34, h: 0.02 + rng() * 0.05,
+      a: 0.05 + rng() * 0.16, speed: 0.4 + rng() * 1.2,
+    });
+  }
+  c = { stars, clouds };
+  skyCache.set(level, c);
+  return c;
+}
+
+function drawSky(ctx, cam, level, time) {
+  const g = ctx.createLinearGradient(0, 0, 0, cam.hz + 40);
+  for (const [stop, color] of level.sky) g.addColorStop(stop, color);
+  ctx.fillStyle = g;
+  ctx.fillRect(-220, -220, cam.W + 440, cam.hz + 300);
+
+  // Sun: core, halo, soft rays.
+  const sunX = cam.W * level.sun.x + cam.sx * 0.3;
+  const sunY = cam.H * level.sun.y - (cam.camY * 3) + cam.pitch * 30;
+  const sunR = cam.H * level.sun.r;
+  const halo = ctx.createRadialGradient(sunX, sunY, sunR * 0.2, sunX, sunY, sunR * 7);
+  halo.addColorStop(0, rgba(level.sun.halo, 0.34));
+  halo.addColorStop(0.25, rgba(level.sun.halo, 0.10));
+  halo.addColorStop(1, rgba(level.sun.halo, 0));
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = halo;
+  ctx.fillRect(sunX - sunR * 7, sunY - sunR * 7, sunR * 14, sunR * 14);
+  for (let i = 0; i < 9; i += 1) {
+    const a = (i / 9) * TAU + time * 0.03;
+    const len = sunR * (5 + 2.2 * Math.sin(i * 2.7 + time * 0.25));
+    ctx.beginPath();
+    ctx.moveTo(sunX, sunY);
+    ctx.lineTo(sunX + Math.cos(a - 0.035) * len, sunY + Math.sin(a - 0.035) * len);
+    ctx.lineTo(sunX + Math.cos(a + 0.035) * len, sunY + Math.sin(a + 0.035) * len);
+    ctx.closePath();
+    ctx.fillStyle = rgba(level.sun.halo, 0.028);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const core = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, sunR);
+  core.addColorStop(0, level.sun.core);
+  core.addColorStop(0.72, level.sun.core);
+  core.addColorStop(1, rgba(level.sun.halo, 0.1));
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(sunX, sunY, sunR, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+
+  // Stars (night mostly, a few at dawn).
+  const sky = skyFor(level);
+  if (sky.stars.length) {
+    ctx.save();
+    for (const s of sky.stars) {
+      const a = s.a * (0.55 + 0.45 * Math.sin(time * 1.6 + s.ph));
+      ctx.fillStyle = `rgba(226,244,255,${a * 0.9})`;
+      ctx.beginPath();
+      ctx.arc(s.x * cam.W, s.y * cam.hz, s.r, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Aurora for the night level: three slow ribbons.
+  if (level.aurora) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let band = 0; band < 3; band += 1) {
+      const y0 = cam.hz * (0.18 + band * 0.1);
+      const grad = ctx.createLinearGradient(0, y0 - 70, 0, y0 + 120);
+      grad.addColorStop(0, 'rgba(80,255,210,0)');
+      grad.addColorStop(0.45, band === 1 ? 'rgba(120,255,190,0.11)' : 'rgba(90,190,255,0.09)');
+      grad.addColorStop(1, 'rgba(40,80,255,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, y0);
+      for (let x = 0; x <= cam.W; x += 32) {
+        const y = y0 + 34 * Math.sin(x * 0.006 + time * 0.22 + band) + 16 * Math.sin(x * 0.017 - time * 0.4);
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(cam.W, y0 + 150);
+      ctx.lineTo(0, y0 + 150);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Clouds: soft ellipse clusters drifting with the camera.
+  ctx.save();
+  for (const c of sky.clouds) {
+    const drift = ((c.x - (cam.dist * 0.00035 * c.speed)) % 1 + 1) % 1;
+    const x = drift * cam.W * 1.3 - cam.W * 0.15 + cam.sx * 0.2;
+    const y = c.y * cam.hz + Math.sin(time * 0.2 + c.x * 9) * 3;
+    const w = c.w * cam.W;
+    const h = c.h * cam.H;
+    const g2 = ctx.createRadialGradient(x, y, 0, x, y, w * 0.6);
+    g2.addColorStop(0, rgba(level.haze, c.a));
+    g2.addColorStop(0.6, rgba(level.haze, c.a * 0.5));
+    g2.addColorStop(1, rgba(level.haze, 0));
+    ctx.fillStyle = g2;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, h / (w * 0.6) * 2.2);
+    ctx.beginPath();
+    ctx.arc(0, 0, w * 0.6, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // Haze band on the horizon so geometry melts into the sky.
+  const hg = ctx.createLinearGradient(0, cam.hz - 70, 0, cam.hz + 90);
+  hg.addColorStop(0, rgba(level.haze, 0));
+  hg.addColorStop(0.6, rgba(level.haze, 0.5));
+  hg.addColorStop(1, rgba(level.haze, 0.8));
+  ctx.fillStyle = hg;
+  ctx.fillRect(-220, cam.hz - 46, cam.W + 440, 120);
+}
+
+// --- distant mesas: cheap parallax silhouettes --------------------------------------
+function drawMesas(ctx, cam, level, time) {
+  const layers = [
+    { h: 0.105, a: 0.30, par: 0.30, seed: 11, step: 54 },
+    { h: 0.085, a: 0.45, par: 0.45, seed: 47, step: 44 },
+    { h: 0.07, a: 0.62, par: 0.62, seed: 93, step: 36 },
+    { h: 0.055, a: 0.8, par: 0.8, seed: 131, step: 30 },
+  ];
+  for (const L of layers) {
+    const rng = mulberry32(level.seed + L.seed);
+    const pts = [];
+    let x = -120;
+    let hgt = 0.5;
+    while (x < cam.W + 140) {
+      hgt += (rng() - 0.5) * 0.55;
+      hgt = clamp(hgt, 0.25, 1.35);
+      pts.push({ x, y: cam.hz - L.h * cam.H * hgt });
+      x += L.step * (0.6 + rng() * 0.9);
+    }
+    const shift = -((cam.dist * L.par * 1.6) % (cam.W + 280));
+    ctx.save();
+    ctx.translate(shift, 0);
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, cam.hz + 4);
+    for (const p of pts) {
+      ctx.lineTo(p.x, p.y);
+      const nx = p.x + L.step * 0.35;
+      ctx.lineTo(nx, p.y + 3);
+    }
+    ctx.lineTo(pts[pts.length - 1].x + 260, cam.hz + 4);
+    ctx.closePath();
+    ctx.fillStyle = mixHex(level.rock[2], level.haze, 0.5 + (1 - L.a) * 0.35);
+    ctx.globalAlpha = L.a;
+    ctx.fill();
+    ctx.restore();
+
+    // second copy shifted by one screen width keeps the scroll seamless
+    ctx.save();
+    ctx.translate(shift + cam.W + 280, 0);
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, cam.hz + 4);
+    for (const p of pts) {
+      ctx.lineTo(p.x, p.y);
+      const nx = p.x + L.step * 0.35;
+      ctx.lineTo(nx, p.y + 3);
+    }
+    ctx.lineTo(pts[pts.length - 1].x + 260, cam.hz + 4);
+    ctx.closePath();
+    ctx.fillStyle = mixHex(level.rock[2], level.haze, 0.5 + (1 - L.a) * 0.35);
+    ctx.globalAlpha = L.a;
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// --- the canyon itself -------------------------------------------------------------
+function depthSamples(cam) {
+  const ds = [];
+  let d = 1.6;
+  while (d < 520) {
+    ds.push(d);
+    if (d < 14) d += 1.1;
+    else if (d < 46) d += 3.2;
+    else if (d < 140) d += 9;
+    else if (d < 300) d += 22;
+    else d += 55;
+  }
+  return ds;
+}
+
+const BANDS = [0, 0.85, 1.7, 2.6, 3.55, 4.6, 5.75, 7.0, 8.4, 10];
+
+function drawWalls(ctx, cam, level, time) {
+  const ds = depthSamples(cam);
+  for (const side of [-1, 1]) {
+    // 1. Solid face, one quad per depth slice: the base the strata sit on.
+    for (let i = ds.length - 1; i > 0; i -= 1) {
+      const d0 = ds[i], d1 = ds[i - 1];
+      const z0 = cam.dist + d0, z1 = cam.dist + d1;
+      const x0 = side * wallInset(level, z0, side);
+      const x1 = side * wallInset(level, z1, side);
+      const t0 = wallTop(level, z0, side);
+      const t1 = wallTop(level, z1, side);
+      const a = project(cam, x0, t0, z0);
+      const b = project(cam, x0, FLOOR - 0.6, z0);
+      const c = project(cam, x1, FLOOR - 0.6, z1);
+      const e = project(cam, x1, t1, z1);
+      if (!a || !b || !c || !e) continue;
+      ctx.fillStyle = rockColor(level, FLOOR + (t0 + t1) * 0.35, (d0 + d1) / 2);
+      poly(ctx, [a, b, c, e]);
+      ctx.fill();
+      const n = Math.sin(z0 * 0.31 + side * 2.3) * 0.5 + Math.sin(z0 * 0.093 + side) * 0.5;
+      if (n > 0.15) {
+        ctx.fillStyle = rgba(level.rockDark, 0.06 + n * 0.2);
+        ctx.fill();
+      } else if (n < -0.2) {
+        ctx.fillStyle = rgba(level.rockLight, 0.05 + -n * 0.1);
+        ctx.fill();
+      }
+    }
+
+    // 2. Strata: each layer is filled on its own so the wall reads as rock, not paint.
+    for (let band = 0; band < BANDS.length - 1; band += 1) {
+      const h0 = BANDS[band];
+      const h1 = BANDS[band + 1];
+      for (let i = ds.length - 1; i > 0; i -= 1) {
+        const d0 = ds[i], d1 = ds[i - 1];
+        const z0 = cam.dist + d0, z1 = cam.dist + d1;
+        const t0 = wallTop(level, z0, side);
+        const t1 = wallTop(level, z1, side);
+        const top0 = Math.min(h1, t0);
+        const top1 = Math.min(h1, t1);
+        if (top0 <= h0 + 0.02 && top1 <= h0 + 0.02) continue;
+        const x0 = side * wallInset(level, z0, side);
+        const x1 = side * wallInset(level, z1, side);
+        const a = project(cam, x0, Math.max(h0, Math.min(top0, h1)), z0);
+        const b = project(cam, x0, h0, z0);
+        const c = project(cam, x1, h0, z1);
+        const e = project(cam, x1, Math.max(h0, Math.min(top1, h1)), z1);
+        if (!a || !b || !c || !e) continue;
+        // Skip slivers: sub-pixel quads cost as much as big ones.
+        if (Math.abs(b.y - a.y) < 0.9 && Math.abs(c.y - e.y) < 0.9) continue;
+        ctx.fillStyle = rockColor(level, FLOOR + (h0 + h1) / 2, (d0 + d1) / 2);
+        ctx.globalAlpha = band % 2 ? 0.58 : 0.36;
+        poly(ctx, [a, b, c, e]);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // 3. Erosion ribs: thin vertical shadows that stream past and sell the speed.
+    const step = 8;
+    const zStart = Math.ceil((cam.dist + 4) / step) * step;
+    for (let z = zStart; z < cam.dist + 150; z += step) {
+      const d = z - cam.dist;
+      const p0 = project(cam, side * wallInset(level, z, side), FLOOR, z);
+      const p1 = project(cam, side * wallInset(level, z, side), wallTop(level, z, side), z);
+      if (!p0 || !p1) continue;
+      ctx.strokeStyle = rgba(level.rockDark, clamp(0.22 - d / 600, 0.03, 0.22));
+      ctx.lineWidth = clamp(180 / d, 0.6, 8);
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+    }
+
+    // 4. Crest: a bright rim, then a soft halo above it.
+    ctx.beginPath();
+    let started = false;
+    for (const d of ds) {
+      const z = cam.dist + d;
+      const p = project(cam, side * wallInset(level, z, side), wallTop(level, z, side), z);
+      if (!p) { started = false; continue; }
+      if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y);
+    }
+    ctx.strokeStyle = rgba(level.rockLight, 0.65);
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    ctx.strokeStyle = rgba(level.rockLight, 0.16);
+    ctx.lineWidth = 8;
+    ctx.stroke();
+
+    // 5. Volume: shade the face top-to-bottom and darken the contact line with the floor.
+    const crest = [];
+    const base = [];
+    for (let i = ds.length - 1; i >= 0; i -= 1) {
+      const d = ds[i];
+      const z = cam.dist + d;
+      const p = project(cam, side * wallInset(level, z, side), wallTop(level, z, side), z);
+      if (p) crest.push(p);
+    }
+    for (let i = 0; i < ds.length; i += 1) {
+      const d = ds[i];
+      const z = cam.dist + d;
+      const p = project(cam, side * wallInset(level, z, side), FLOOR - 0.6, z);
+      if (p) base.push(p);
+    }
+    if (crest.length > 2 && base.length > 2) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(crest[0].x, crest[0].y);
+      for (const p of crest) ctx.lineTo(p.x, p.y);
+      for (const p of base) ctx.lineTo(p.x, p.y);
+      ctx.closePath();
+      ctx.clip();
+      const topY = Math.min(...crest.map((p) => p.y));
+      const vg = ctx.createLinearGradient(0, topY, 0, topY + 430);
+      vg.addColorStop(0, rgba(level.rockDark, 0.5));
+      vg.addColorStop(0.3, rgba(level.rockDark, 0.1));
+      vg.addColorStop(0.62, rgba(level.rockLight, 0.05));
+      vg.addColorStop(1, rgba(level.rockDark, 0.42));
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, topY, cam.W, cam.H - topY);
+      // ambient occlusion where the rock meets the floor
+      ctx.beginPath();
+      ctx.moveTo(base[0].x, base[0].y);
+      for (const p of base) ctx.lineTo(p.x, p.y);
+      ctx.strokeStyle = rgba(level.rockDark, 0.55);
+      ctx.lineWidth = 14;
+      ctx.stroke();
+
+      // cast shadow: the crest throws a soft band down the face, which is what
+      // stops the wall from reading as a flat plane
+      ctx.beginPath();
+      ctx.moveTo(crest[0].x, crest[0].y);
+      for (const p of crest) ctx.lineTo(p.x, p.y + 120);
+      for (let i = crest.length - 1; i >= 0; i -= 1) ctx.lineTo(crest[i].x, crest[i].y);
+      ctx.closePath();
+      const sg = ctx.createLinearGradient(0, topY, 0, topY + 130);
+      sg.addColorStop(0, rgba(level.rockDark, 0.5));
+      sg.addColorStop(0.5, rgba(level.rockDark, 0.18));
+      sg.addColorStop(1, rgba(level.rockDark, 0));
+      ctx.fillStyle = sg;
+      ctx.fill();
+
+      // cracks
+      const crng = mulberry32(level.seed + (side > 0 ? 5 : 9));
+      for (let k = 0; k < 7; k += 1) {
+        const d = 14 + crng() * 120;
+        const zz = cam.dist + d;
+        const xi = side * (wallInset(level, zz, side) - 0.05);
+        const top = wallTop(level, zz, side);
+        const a0 = project(cam, xi, top - 0.2, zz);
+        const a1 = project(cam, xi, FLOOR + 0.2, zz);
+        if (!a0 || !a1) continue;
+        const jitter = (crng() - 0.5) * 0.6;
+        const mid = project(cam, xi + jitter, (top + FLOOR) / 2, zz);
+        ctx.beginPath();
+        ctx.moveTo(a0.x, a0.y);
+        if (mid) ctx.lineTo(mid.x, mid.y);
+        ctx.lineTo(a1.x, a1.y);
+        ctx.strokeStyle = rgba(level.rockDark, 0.22);
+        ctx.lineWidth = clamp(90 / d, 0.8, 3);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+}
+
+
+/** The river, built row by row so its alpha can fade in near the camera and melt
+ *  into the haze far away — a single polygon never loses that "light beam" look. */
+function drawRiver(ctx, cam, level, time) {
+  const ds = [];
+  for (let d = 2; d < 340; d += d < 16 ? 1.2 : d < 50 ? 3 : d < 120 ? 8 : 22) ds.push(d);
+  const rows = [];
+  for (const d of ds) {
+    const z = cam.dist + d;
+    const cx = riverX(level, z);
+    const w = riverW(z);
+    const l = project(cam, cx - w, FLOOR + 0.02, z);
+    const r = project(cam, cx + w, FLOOR + 0.02, z);
+    const c = project(cam, cx, FLOOR + 0.02, z);
+    if (l && r && c) rows.push({ d, z, l, r, c });
+  }
+  if (rows.length < 2) return;
+
+  const quad = (a0, a1, b1, b0) => {
+    ctx.beginPath();
+    ctx.moveTo(a0.x, a0.y);
+    ctx.lineTo(a1.x, a1.y);
+    ctx.lineTo(b1.x, b1.y);
+    ctx.lineTo(b0.x, b0.y);
+    ctx.closePath();
+  };
+  const inset = (p, c, k) => ({ x: c.x + (p.x - c.x) * k, y: c.y + (p.y - c.y) * k });
+
+  for (let i = 0; i < rows.length - 1; i += 1) {
+    const r0 = rows[i];
+    const r1 = rows[i + 1];
+    const d = (r0.d + r1.d) / 2;
+    const nearFade = smoothstep((d - 4) / 16);
+    const farFade = 1 - smoothstep((d - 200) / 120);
+    const a = nearFade * farFade;
+    if (a <= 0.01) continue;
+    const fog = fogIndex(d) / 13;
+
+    // bank: wet sand, barely wider than the water
+    quad(inset(r0.l, r0.c, 1.45), inset(r0.r, r0.c, 1.45), inset(r1.r, r1.c, 1.45), inset(r1.l, r1.c, 1.45));
+    ctx.fillStyle = mixHex(level.river[0], level.haze, fog * 0.9);
+    ctx.globalAlpha = a * 0.85;
+    ctx.fill();
+
+    // water body: deep near, sky-reflection far
+    const tone = mixHex(level.river[0], level.river[2], clamp(1 - d / 150, 0, 1) * 0.85);
+    quad(r0.l, r0.r, r1.r, r1.l);
+    ctx.fillStyle = mixHex(tone, level.haze, fog * 0.8);
+    ctx.globalAlpha = a;
+    ctx.fill();
+
+    // sheen down the middle
+    ctx.globalCompositeOperation = 'lighter';
+    quad(inset(r0.l, r0.c, 0.55), inset(r0.r, r0.c, 0.55), inset(r1.r, r1.c, 0.55), inset(r1.l, r1.c, 0.55));
+    ctx.fillStyle = rgba(level.river[2], 0.12);
+    ctx.globalAlpha = a;
+    ctx.fill();
+    quad(inset(r0.l, r0.c, 0.22), inset(r0.r, r0.c, 0.22), inset(r1.r, r1.c, 0.22), inset(r1.l, r1.c, 0.22));
+    ctx.fillStyle = rgba(level.river[3], 0.16);
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  ctx.globalAlpha = 1;
+
+  // Specular glints, flattened by perspective so they read as light on water.
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const srng = mulberry32(level.seed + 31);
+  for (let i = 0; i < 30; i += 1) {
+    const phase = srng();
+    const d = 12 + ((phase * 150 + time * (18 + phase * 26)) % 150);
+    const z = cam.dist + d;
+    const cx = riverX(level, z);
+    const w = riverW(z) * 0.7;
+    const p = project(cam, cx + (srng() - 0.5) * 2 * w, FLOOR + 0.05, z);
+    if (!p) continue;
+    const w2 = clamp(p.s * (0.1 + srng() * 0.26), 1.2, 28);
+    const h2 = clamp(p.s * 0.02, 0.5, 3);
+    ctx.fillStyle = rgba(level.river[3], 0.1 + srng() * 0.32);
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, w2, h2, 0, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawFloor(ctx, cam, level, time) {
+  // Base: a gradient from the horizon haze down to the near floor tone.
+  const near = project(cam, 0, FLOOR, cam.dist + 3.2);
+  const far = project(cam, 0, FLOOR, cam.dist + 400);
+  const y0 = far ? far.y : cam.hz;
+  const y1 = near ? near.y : cam.H + 200;
+  const g = ctx.createLinearGradient(0, y0, 0, Math.max(y1, y0 + 10));
+  g.addColorStop(0, mixHex(level.floor[2], level.haze, 0.85));
+  g.addColorStop(0.35, mixHex(level.floor[1], level.haze, 0.35));
+  g.addColorStop(1, level.floor[0]);
+  ctx.fillStyle = g;
+  ctx.fillRect(-220, y0, cam.W + 440, cam.H - y0 + 320);
+
+  // Salt / rock plates: quads that stream toward the camera.
+  const rng = mulberry32(level.seed + 7);
+  const ds = [3, 4, 5.4, 7, 9, 11.5, 15, 19, 24, 30, 38, 48, 60, 76, 96, 122, 155, 200, 260, 340];
+  ctx.save();
+  for (let i = 0; i < ds.length - 1; i += 1) {
+    const d0 = ds[i], d1 = ds[i + 1];
+    const z0 = cam.dist + d0, z1 = cam.dist + d1;
+    const halfW0 = wallInset(level, z0, 1) - 0.6;
+    const halfW1 = wallInset(level, z1, 1) - 0.6;
+    const n = 5;
+    for (let k = 0; k < n; k += 1) {
+      const s0 = -1 + (2 * k) / n;
+      const s1 = -1 + (2 * (k + 1)) / n;
+      const tone = rng();
+      const a = project(cam, halfW0 * s0, FLOOR, z0);
+      const b = project(cam, halfW0 * s1, FLOOR, z0);
+      const c = project(cam, halfW1 * s1, FLOOR, z1);
+      const e = project(cam, halfW1 * s0, FLOOR, z1);
+      if (!a || !b || !c || !e) continue;
+      const fog = fogIndex(d0) / 13;
+      const base = mixHex(level.salt, level.floor[1], 0.25 + tone * 0.4);
+      ctx.fillStyle = mixHex(base, level.haze, fog * 0.9);
+      ctx.globalAlpha = 0.2 + tone * 0.22;
+      poly(ctx, [a, b, c, e]);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  // Contour lines across the flats: cheap, and they sell forward speed better than
+  // any amount of texture, because they converge on the vanishing point.
+  ctx.save();
+  const contours = 16;
+  for (let i = 0; i < contours; i += 1) {
+    const d = 6 + i * 9 + ((time * 26) % 9);
+    const z = cam.dist + d;
+    ctx.beginPath();
+    let started = false;
+    for (let k = 0; k <= 10; k += 1) {
+      const t = -1 + k * 0.2;
+      const p = project(cam, t * (wallInset(level, z, 1) - 1), FLOOR, z);
+      if (!p) continue;
+      if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y);
+    }
+    ctx.strokeStyle = rgba(level.rockDark, clamp(0.22 - d / 160, 0.02, 0.22));
+    ctx.lineWidth = clamp(60 / d, 0.7, 5);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  drawRiver(ctx, cam, level, time);
+
+  // Scattered outcrops give the flats a sense of scale and of speed.
+  ctx.save();
+  const orng = mulberry32(level.seed + 57);
+  for (let i = 0; i < 26; i += 1) {
+    const phase = orng();
+    const d = 12 + ((phase * 190 + (i * 17) % 40) % 190);
+    const z = cam.dist + d;
+    const span = wallInset(level, z, 1) * 0.82;
+    const ox = (orng() * 2 - 1) * span;
+    if (Math.abs(ox - riverX(level, z)) < riverW(z) + 1.2) continue;
+    const p = project(cam, ox, FLOOR, z);
+    if (!p) continue;
+    const rw = clamp(p.s * (0.5 + orng() * 1.4), 2, 260);
+    const rh = rw * 0.22;
+    const og = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rw);
+    og.addColorStop(0, rgba(level.rockDark, 0.22));
+    og.addColorStop(0.7, rgba(level.rockDark, 0.08));
+    og.addColorStop(1, rgba(level.rockDark, 0));
+    ctx.fillStyle = og;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, rw, Math.max(1.5, rh), 0, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Near-field floor darkening so the eye is pulled to the horizon.
+  const dark = ctx.createLinearGradient(0, cam.H * 0.62, 0, cam.H);
+  dark.addColorStop(0, 'rgba(30,10,6,0)');
+  dark.addColorStop(1, 'rgba(30,10,6,0.38)');
+  ctx.fillStyle = dark;
+  ctx.fillRect(-220, cam.H * 0.62, cam.W + 440, cam.H * 0.38 + 120);
+
+  // Sun reflection column on the floor haze.
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const rx = cam.W * level.sun.x;
+  const refl = ctx.createLinearGradient(0, cam.hz, 0, cam.H);
+  refl.addColorStop(0, rgba(level.sun.halo, 0.16));
+  refl.addColorStop(1, rgba(level.sun.halo, 0));
+  ctx.fillStyle = refl;
+  ctx.beginPath();
+  ctx.moveTo(rx - 40, cam.hz);
+  ctx.lineTo(rx + 40, cam.hz);
+  ctx.lineTo(rx + 220, cam.H);
+  ctx.lineTo(rx - 220, cam.H);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+// --- hazards: rock spires and floating shards --------------------------------------
+function drawHazards(ctx, cam, level, list) {
+  for (const h of list) {
+    const p = project(cam, h.ox, FLOOR, h.z);
+    if (!p) continue;
+    const top = project(cam, h.ox, FLOOR + h.h * 2.1, h.z);
+    if (!top) continue;
+    const w = clamp(h.w * p.s, 1.5, 600);
+    const H2 = p.y - top.y;
+    if (H2 < 2) continue;
+    const fog = fogIndex(p.d) / 13;
+    const dark = mixHex(level.rockDark, level.haze, fog * 0.8);
+    const lit = mixHex(level.rock[4], level.haze, fog * 0.7);
+    ctx.beginPath();
+    ctx.moveTo(p.x - w * 0.75, p.y);
+    ctx.lineTo(p.x - w * 0.18, top.y + H2 * 0.12);
+    ctx.lineTo(p.x + w * 0.08, top.y);
+    ctx.lineTo(p.x + w * 0.5, top.y + H2 * 0.3);
+    ctx.lineTo(p.x + w * 0.85, p.y);
+    ctx.closePath();
+    const gg = ctx.createLinearGradient(p.x - w, 0, p.x + w, 0);
+    gg.addColorStop(0, lit);
+    gg.addColorStop(0.45, mixHex(lit, dark, 0.55));
+    gg.addColorStop(1, dark);
+    ctx.fillStyle = gg;
+    ctx.fill();
+    ctx.strokeStyle = rgba(level.rockLight, 0.35);
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+}
+
+// --- rings -------------------------------------------------------------------------
+function drawRing(ctx, cam, level, ring, time, isNext, bloom) {
+  const p = project(cam, ring.ox, ring.oy, ring.z);
+  if (!p) return;
+  const R = ring.r * p.s;
+  if (R < 2) return;
+  const fade = clamp((340 - p.d) / 90, 0, 1) * clamp((R - 2) / 12, 0, 1);
+  if (fade <= 0.01) return;
+  const pal = ring.gold
+    ? { body: '#7a4a06', lit: '#ffe066', spark: '#fffbe6', light: '#ffb63c' }
+    : level.ring;
+  const pulse = 0.86 + 0.14 * Math.sin(time * 3.1 + ring.id * 0.7);
+
+  // Outer halo, both on the scene and on the bloom buffer.
+  const haloR = R * 2.05;
+  const halo = ctx.createRadialGradient(p.x, p.y, R * 0.65, p.x, p.y, haloR);
+  halo.addColorStop(0, rgba(pal.light, 0.20 * fade * pulse));
+  halo.addColorStop(0.45, rgba(pal.light, 0.08 * fade * pulse));
+  halo.addColorStop(1, rgba(pal.light, 0));
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, haloR, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  if (bloom) {
+    bloom.save();
+    bloom.globalCompositeOperation = 'lighter';
+    bloom.strokeStyle = rgba(pal.light, 0.62 * fade);
+    bloom.lineWidth = R * 0.4;
+    bloom.beginPath();
+    bloom.arc(p.x, p.y, R * 0.93, 0, TAU);
+    bloom.stroke();
+    bloom.restore();
+  }
+
+  // Torus body: dark outer wall, then a lit inner wall offset toward the light.
+  ctx.save();
+  ctx.lineWidth = Math.max(1.6, R * 0.185);
+  ctx.strokeStyle = rgba('#0b0704', 0.55 * fade);
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, R, 0, TAU);
+  ctx.stroke();
+  ctx.lineWidth = Math.max(1.2, R * 0.155);
+  ctx.strokeStyle = mixHex(pal.body, level.haze, clamp(p.d / 420, 0, 0.6));
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, R, 0, TAU);
+  ctx.stroke();
+
+  ctx.lineWidth = Math.max(0.8, R * 0.075);
+  const lg = ctx.createLinearGradient(p.x - R, p.y - R, p.x + R, p.y + R);
+  lg.addColorStop(0, pal.lit);
+  lg.addColorStop(0.5, mixHex(pal.lit, pal.body, 0.55));
+  lg.addColorStop(1, pal.body);
+  ctx.strokeStyle = lg;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, R - R * 0.075, 0, TAU);
+  ctx.stroke();
+  ctx.restore();
+
+  // Inner sparkle rim + tick lights.
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.strokeStyle = rgba(pal.spark, 0.5 * fade);
+  ctx.lineWidth = Math.max(0.7, R * 0.018);
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, R * 0.9, 0, TAU);
+  ctx.stroke();
+  const ticks = ring.gold ? 20 : 14;
+  for (let i = 0; i < ticks; i += 1) {
+    const a = (i / ticks) * TAU + time * (ring.gold ? 1.1 : 0.6) + ring.id;
+    const tx = p.x + Math.cos(a) * R * 0.925;
+    const ty = p.y + Math.sin(a) * R * 0.925;
+    const tr = clamp(R * 0.035, 0.8, 7) * (0.7 + 0.5 * Math.sin(time * 5 + i));
+    glowDot(ctx, tx, ty, tr * 2.2, rgba(pal.spark, 0.85 * fade), 1);
+    if (bloom) glowDot(bloom, tx, ty, tr * 3, rgba(pal.light, 0.5 * fade), 1);
+  }
+  ctx.restore();
+
+  // Next-ring guidance: four chevrons aimed at the centre.
+  if (isNext && p.d < 220) {
+    const a = 0.35 + 0.25 * Math.sin(time * 5);
+    ctx.save();
+    ctx.strokeStyle = rgba(pal.spark, a);
+    ctx.lineWidth = Math.max(1.2, R * 0.02);
+    for (let i = 0; i < 4; i += 1) {
+      const ang = (i / 4) * TAU + Math.PI / 4;
+      const r0 = R * 1.28;
+      const r1 = R * 1.14;
+      ctx.beginPath();
+      ctx.moveTo(p.x + Math.cos(ang) * r0, p.y + Math.sin(ang) * r0);
+      ctx.lineTo(p.x + Math.cos(ang) * r1, p.y + Math.sin(ang) * r1);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+function drawWorld(ctx, cam, level, field, state, time, bloom) {
+  drawSky(ctx, cam, level, time);
+  drawMesas(ctx, cam, level, time);
+  drawFloor(ctx, cam, level, time);
+  drawWalls(ctx, cam, level, time);
+
+  const objs = [];
+  const nextId = state && state.nextRingId;
+  for (const r of field.rings) {
+    const d = r.z - cam.dist;
+    if (d < 1 || d > 360) continue;
+    objs.push({ d, kind: 'ring', o: r });
+  }
+  for (const h of field.hazards) {
+    const d = h.z - cam.dist;
+    if (d < 1 || d > 320) continue;
+    objs.push({ d, kind: 'hazard', o: h });
+  }
+  objs.sort((a, b) => b.d - a.d);
+
+  const ringBuf = [];
+  const hazBuf = [];
+  for (const o of objs) {
+    if (o.kind === 'ring') {
+      drawRing(ctx, cam, level, o.o, time, o.o.id === nextId, bloom);
+    } else {
+      hazBuf.push(o.o);
+    }
+  }
+  drawHazards(ctx, cam, level, hazBuf);
+  return ringBuf;
+}
+
+/** Projected screen position of an object, for popups. */
+function screenOf(cam, x, y, z) {
+  return project(cam, x, y, z);
+}
+
+__exports.FLOOR = FLOOR;
+__exports.FOCAL = FOCAL;
+__exports.makeCamera = makeCamera;
+__exports.project = project;
+__exports.wallInset = wallInset;
+__exports.wallTop = wallTop;
+__exports.drawWorld = drawWorld;
+__exports.screenOf = screenOf;
+
+};
+// ── gfx/plane.js ──
+__defs["gfx/plane.js"] = function (__exports, __require) {
+// The aircraft. Layered vector art in screen space: wings first, then the airframe,
+// canopy, fin, nozzle and lights, with an animated afterburner and wingtip vapour.
+// The API is one call per frame; nothing here touches game state.
+const { clamp, rgba, TAU } = __require("core/mathx.js");
+const { glowDot } = __require("gfx/draw.js");
+
+const BODY_TOP = '#f4f8fb';
+const BODY_MID = '#c2cedb';
+const BODY_LOW = '#6c7a89';
+const BODY_DARK = '#2c3846';
+
+function mirrored(ctx, dir, draw) {
+  ctx.save();
+  ctx.scale(dir, 1);
+  draw();
+  ctx.restore();
+}
+
+function drawPlane(ctx, opts) {
+  const {
+    x, y, scale = 1, roll = 0, pitch = 0, speed = 40, cruise = 40,
+    boosting = false, time = 0, accent = '#2ff0e0', bloom, damage = 0,
+  } = opts;
+
+  const sp = clamp(speed / cruise, 0.3, 2);
+  const s = scale * (0.94 + 0.1 * sp);
+  const bob = Math.sin(time * 1.6) * 2.4 + Math.sin(time * 3.1) * 1.1;
+  const sway = Math.sin(time * 1.05) * 2.8;
+
+  ctx.save();
+  ctx.translate(x + sway, y + bob - pitch * 26);
+  ctx.rotate(roll * 0.26);
+  ctx.scale(s, s);
+
+  // --- cast shadow -------------------------------------------------------------
+  ctx.save();
+  ctx.globalAlpha = 0.26;
+  ctx.fillStyle = '#000';
+  ctx.beginPath();
+  ctx.ellipse(14, 92, 96, 15, 0, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+
+  // --- afterburner -------------------------------------------------------------
+  const flame = 30 + 36 * sp + (boosting ? 52 : 0) + Math.sin(time * 24) * 5;
+  const flick = 0.8 + 0.2 * Math.sin(time * 39);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const fg = ctx.createLinearGradient(0, 18, 0, 18 + flame);
+  fg.addColorStop(0, rgba('#ffffff', 0.98));
+  fg.addColorStop(0.14, rgba('#d8fbff', 0.85));
+  fg.addColorStop(0.4, rgba(accent, 0.55));
+  fg.addColorStop(1, rgba(accent, 0));
+  ctx.fillStyle = fg;
+  ctx.beginPath();
+  ctx.moveTo(-12, 16);
+  ctx.quadraticCurveTo(-7, 16 + flame * 0.55, 0, 16 + flame * flick);
+  ctx.quadraticCurveTo(7, 16 + flame * 0.55, 12, 16);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = rgba('#ffffff', 0.6 * flick);
+  ctx.beginPath();
+  ctx.ellipse(0, 20, 5.5, 9 + flame * 0.1, 0, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  if (bloom) glowDot(bloom, x, y + 26 * s, 22 * s + flame * 0.55, rgba(accent, 0.65), 1);
+
+  // --- wings -------------------------------------------------------------------
+  const wing = () => {
+    // Main wing: broad root, swept tip, dark trailing edge.
+    ctx.beginPath();
+    ctx.moveTo(10, -4);
+    ctx.lineTo(60, 10);
+    ctx.lineTo(120, 26);
+    ctx.lineTo(116, 40);
+    ctx.lineTo(56, 30);
+    ctx.lineTo(12, 20);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(10, -6, 110, 36);
+    g.addColorStop(0, BODY_TOP);
+    g.addColorStop(0.35, BODY_MID);
+    g.addColorStop(0.75, '#8b98a6');
+    g.addColorStop(1, '#4a5663');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(8,14,22,0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Trailing edge shadow
+    ctx.beginPath();
+    ctx.moveTo(56, 30);
+    ctx.lineTo(116, 40);
+    ctx.lineTo(112, 46);
+    ctx.lineTo(54, 34);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(18,26,36,0.55)';
+    ctx.fill();
+
+    // Leading-edge accent
+    ctx.beginPath();
+    ctx.moveTo(12, -2);
+    ctx.lineTo(62, 12);
+    ctx.lineTo(120, 27);
+    ctx.strokeStyle = rgba(accent, 0.8);
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Flap, deflected by roll
+    const flap = clamp(roll * 14, -10, 10);
+    ctx.beginPath();
+    ctx.moveTo(58, 26);
+    ctx.lineTo(104, 36);
+    ctx.lineTo(101, 42 + flap * 0.45);
+    ctx.lineTo(56, 31 + flap * 0.65);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(26,38,52,0.5)';
+    ctx.fill();
+
+    // Pylon + stores: two small shapes that make the silhouette read as a jet.
+    ctx.fillStyle = '#8d9aa8';
+    ctx.beginPath();
+    ctx.ellipse(74, 36, 9, 3.4, 0.18, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(10,16,24,0.4)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(96, 40, 7, 3, 0.2, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+
+    // Wingtip: small winglet, then the navigation light
+    ctx.beginPath();
+    ctx.moveTo(120, 26);
+    ctx.lineTo(126, 20);
+    ctx.lineTo(128, 34);
+    ctx.lineTo(116, 40);
+    ctx.closePath();
+    ctx.fillStyle = '#5b6a79';
+    ctx.fill();
+    glowDot(ctx, 126, 30, 15, 'rgba(255,64,58,0.5)', 1);
+    if (bloom) glowDot(bloom, x + dirSign * 126 * s, y + 30 * s, 20 * s, 'rgba(255,70,60,0.75)', 1);
+  };
+  let dirSign = 1;
+  mirrored(ctx, 1, wing);
+  dirSign = -1;
+  mirrored(ctx, -1, wing);
+
+  // --- tailplanes ---------------------------------------------------------------
+  for (const dir of [-1, 1]) {
+    ctx.save();
+    ctx.scale(dir, 1);
+    ctx.beginPath();
+    ctx.moveTo(8, 12);
+    ctx.lineTo(52, 30);
+    ctx.lineTo(48, 37);
+    ctx.lineTo(9, 23);
+    ctx.closePath();
+    const tg = ctx.createLinearGradient(8, 12, 50, 36);
+    tg.addColorStop(0, BODY_MID);
+    tg.addColorStop(1, '#5c6875');
+    ctx.fillStyle = tg;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(8,14,22,0.45)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // --- fuselage ----------------------------------------------------------------
+  ctx.beginPath();
+  ctx.moveTo(0, -44);
+  ctx.bezierCurveTo(13, -36, 17, -8, 14, 18);
+  ctx.lineTo(-14, 18);
+  ctx.bezierCurveTo(-17, -8, -13, -36, 0, -44);
+  ctx.closePath();
+  const body = ctx.createLinearGradient(-18, -44, 18, 20);
+  body.addColorStop(0, BODY_TOP);
+  body.addColorStop(0.3, BODY_MID);
+  body.addColorStop(0.62, BODY_LOW);
+  body.addColorStop(1, BODY_DARK);
+  ctx.fillStyle = body;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(8,14,22,0.6)';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  // Spine highlight and panel lines
+  ctx.beginPath();
+  ctx.moveTo(0, -42);
+  ctx.quadraticCurveTo(4, -14, 3, 14);
+  ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(16,26,38,0.28)';
+  ctx.lineWidth = 0.9;
+  for (const yy of [-18, -4, 8]) {
+    ctx.beginPath();
+    ctx.moveTo(-11, yy);
+    ctx.quadraticCurveTo(0, yy + 3, 11, yy);
+    ctx.stroke();
+  }
+
+  // Side intakes
+  for (const dir of [-1, 1]) {
+    ctx.save();
+    ctx.scale(dir, 1);
+    ctx.beginPath();
+    ctx.moveTo(13, -6);
+    ctx.lineTo(20, -2);
+    ctx.lineTo(20, 14);
+    ctx.lineTo(13, 12);
+    ctx.closePath();
+    ctx.fillStyle = '#1b2734';
+    ctx.fill();
+    ctx.strokeStyle = rgba(accent, 0.5);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Canopy
+  ctx.beginPath();
+  ctx.moveTo(0, -42);
+  ctx.bezierCurveTo(10, -35, 10, -18, 0, -13);
+  ctx.bezierCurveTo(-10, -18, -10, -35, 0, -42);
+  const can = ctx.createLinearGradient(0, -42, 0, -13);
+  can.addColorStop(0, 'rgba(214,248,255,0.96)');
+  can.addColorStop(0.42, 'rgba(46,120,164,0.94)');
+  can.addColorStop(1, 'rgba(8,26,44,0.98)');
+  ctx.fillStyle = can;
+  ctx.fill();
+  ctx.strokeStyle = rgba(accent, 0.6);
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = 'rgba(255,255,255,0.4)';
+  ctx.beginPath();
+  ctx.ellipse(-2.6, -32, 2.1, 6.4, -0.18, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+
+  // Vertical fin
+  ctx.beginPath();
+  ctx.moveTo(0, -20);
+  ctx.lineTo(3.5, -62);
+  ctx.lineTo(11, -56);
+  ctx.lineTo(8, -18);
+  ctx.closePath();
+  const fin = ctx.createLinearGradient(0, -62, 10, -18);
+  fin.addColorStop(0, '#eef4f9');
+  fin.addColorStop(0.5, '#a9b6c3');
+  fin.addColorStop(1, '#4a5663');
+  ctx.fillStyle = fin;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(8,14,22,0.55)';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  // Kills the "glider" read: a solid accent on the fin
+  ctx.beginPath();
+  ctx.moveTo(4.6, -56);
+  ctx.lineTo(8.4, -36);
+  ctx.strokeStyle = rgba(accent, 0.95);
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Nozzle petals
+  ctx.beginPath();
+  ctx.ellipse(0, 17, 12, 5.5, 0, 0, TAU);
+  ctx.fillStyle = '#141d28';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(180,210,225,0.5)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Navigation strobe on the fin tip
+  if ((time % 1.3) < 0.08) glowDot(ctx, 6, -61, 14, 'rgba(255,255,255,0.95)', 1);
+
+  // Damage
+  if (damage > 0.05) {
+    ctx.save();
+    ctx.globalAlpha = clamp(damage, 0, 1) * 0.6;
+    ctx.fillStyle = '#1a120c';
+    ctx.beginPath();
+    ctx.ellipse(-6, 4, 6.5, 10, 0.35, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.restore();
+
+  // --- wingtip vapour ----------------------------------------------------------
+  if (sp > 1.12) {
+    const a = clamp((sp - 1.12) * 1.7, 0, 0.5);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const dir of [-1, 1]) {
+      const g = ctx.createLinearGradient(x + dir * 118 * s, y, x + dir * 210 * s, y + 46 * s);
+      g.addColorStop(0, `rgba(255,255,255,${a})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.strokeStyle = g;
+      ctx.lineWidth = 2.6 * s;
+      ctx.beginPath();
+      ctx.moveTo(x + dir * 118 * s, y + 30 * s);
+      ctx.quadraticCurveTo(x + dir * 165 * s, y + 38 * s, x + dir * 214 * s, y + 58 * s);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  return { x, y, s };
+}
+
+function drawContrails(ctx, list) {
+  if (!list.length) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const c of list) {
+    const a = clamp(c.life / c.max, 0, 1) * 0.15;
+    const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, c.r);
+    g.addColorStop(0, `rgba(222,242,255,${a})`);
+    g.addColorStop(1, 'rgba(222,242,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, c.r, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function updateContrails(list, dt) {
+  for (const c of list) {
+    c.life -= dt;
+    c.y += c.vy * dt;
+    c.x += c.vx * dt;
+    c.r += dt * 42;
+  }
+  for (let i = list.length - 1; i >= 0; i -= 1) if (list[i].life <= 0) list.splice(i, 1);
+  return list;
+}
+
+__exports.drawPlane = drawPlane;
+__exports.drawContrails = drawContrails;
+__exports.updateContrails = updateContrails;
+
+};
+// ── gfx/fx.js ──
+__defs["gfx/fx.js"] = function (__exports, __require) {
+// Post-processing and feedback: bloom buffer, speed streaks, vignette, film grain,
+// floating score popups. Everything degrades gracefully when quality is lowered.
+const { clamp, lerp, rgba, TAU } = __require("core/mathx.js");
+
+class Bloom {
+  constructor(w, h, scale = 0.25) {
+    this.scale = scale;
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = Math.max(1, Math.round(w * scale));
+    this.canvas.height = Math.max(1, Math.round(h * scale));
+    this.ctx = this.canvas.getContext('2d');
+    this.ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    this.w = w;
+    this.h = h;
+    this.enabled = true;
+  }
+
+  begin() {
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    this.ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+  }
+
+  resize(w, h) {
+    this.w = w;
+    this.h = h;
+    this.canvas.width = Math.max(1, Math.round(w * this.scale));
+    this.canvas.height = Math.max(1, Math.round(h * this.scale));
+    this.ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+  }
+
+  composite(ctx, strength = 0.55) {
+    if (!this.enabled) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = strength;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.canvas, 0, 0, this.w, this.h);
+    // A second, offset pass fakes the blur a real bloom kernel would give.
+    ctx.globalAlpha = strength * 0.45;
+    ctx.drawImage(this.canvas, -3, -2, this.w + 6, this.h + 4);
+    ctx.restore();
+  }
+}
+
+let grainPattern = null;
+function ensureGrain(ctx) {
+  if (grainPattern) return grainPattern;
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const g = c.getContext('2d');
+  const img = g.createImageData(size, size);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = 96 + Math.random() * 78;
+    img.data[i] = v;
+    img.data[i + 1] = v;
+    img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  grainPattern = ctx.createPattern(c, 'repeat');
+  return grainPattern;
+}
+
+class PostFX {
+  constructor() {
+    this.vignette = null;
+    this.vw = 0;
+    this.vh = 0;
+    this.quality = 'high';
+    this.t = 0;
+  }
+
+  setQuality(q) {
+    this.quality = q;
+  }
+
+  drawStreaks(ctx, cam, speedFactor, alpha = 1) {
+    if (this.quality === 'low' || speedFactor < 0.05) return;
+    const cx = cam.W / 2 + cam.sx;
+    const cy = cam.hz + cam.sy;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = `rgba(255,255,255,${0.055 * speedFactor * alpha})`;
+    ctx.lineWidth = 1.4;
+    const n = 46;
+    for (let i = 0; i < n; i += 1) {
+      const a = (i / n) * TAU + (i % 3) * 0.04;
+      const r0 = 240 + ((i * 97 + this.t * 260 * speedFactor) % 620);
+      const r1 = r0 + 60 + 150 * speedFactor;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0 * 0.62);
+      ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1 * 0.62);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  drawVignette(ctx, w, h, strength = 1, tint = null) {
+    if (this.quality === 'low') return;
+    if (!this.vignette || this.vw !== w || this.vh !== h) {
+      const g = ctx.createRadialGradient(w / 2, h * 0.52, h * 0.28, w / 2, h * 0.52, h * 0.92);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(0.72, 'rgba(0,0,0,0.18)');
+      g.addColorStop(1, 'rgba(0,0,0,0.62)');
+      this.vignette = g;
+      this.vw = w;
+      this.vh = h;
+    }
+    ctx.fillStyle = this.vignette;
+    ctx.fillRect(0, 0, w, h);
+    if (tint) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 0.5 * strength;
+      ctx.fillStyle = tint;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+  }
+
+  drawGrain(ctx, w, h, alpha = 0.035) {
+    if (this.quality === 'low') return;
+    const p = ensureGrain(ctx);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.globalCompositeOperation = 'overlay';
+    const ox = (Math.random() * 128) | 0;
+    const oy = (Math.random() * 128) | 0;
+    ctx.translate(-ox, -oy);
+    ctx.fillStyle = p;
+    ctx.fillRect(0, 0, w + 128, h + 128);
+    ctx.restore();
+  }
+
+  drawHit(ctx, w, h, amount) {
+    if (amount <= 0.01) return;
+    const g = ctx.createRadialGradient(w / 2, h / 2, h * 0.2, w / 2, h / 2, h * 0.85);
+    g.addColorStop(0, 'rgba(255,40,40,0)');
+    g.addColorStop(1, `rgba(255,30,30,${0.55 * amount})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  drawFlash(ctx, w, h, amount, color = 'rgba(180,255,240,1)') {
+    if (amount <= 0.01) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = 0.22 * amount;
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+}
+
+class Popups {
+  constructor() {
+    this.items = [];
+  }
+
+  add(text, x, y, opts = {}) {
+    this.items.push({
+      text,
+      x,
+      y,
+      life: opts.life ?? 1.1,
+      max: opts.life ?? 1.1,
+      color: opts.color || '#ffffff',
+      size: opts.size || 26,
+      weight: opts.weight || 800,
+      vy: opts.vy ?? -66,
+      vx: opts.vx ?? 0,
+      scale: opts.scale || 1,
+    });
+    if (this.items.length > 40) this.items.shift();
+  }
+
+  update(dt) {
+    for (let i = this.items.length - 1; i >= 0; i -= 1) {
+      const p = this.items[i];
+      p.life -= dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy *= 0.965;
+      if (p.life <= 0) this.items.splice(i, 1);
+    }
+  }
+
+  draw(ctx) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    for (const p of this.items) {
+      const t = 1 - p.life / p.max;
+      const alpha = clamp(1 - t * t, 0, 1);
+      const pop = 1 + 0.25 * Math.sin(clamp(t * 6, 0, Math.PI));
+      ctx.globalAlpha = alpha;
+      ctx.font = `${p.weight} ${Math.round(p.size * pop * p.scale)}px "Inter", system-ui, sans-serif`;
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillText(p.text, p.x + 1.5, p.y + 2);
+      ctx.fillStyle = p.color;
+      ctx.fillText(p.text, p.x, p.y);
+    }
+    ctx.restore();
+  }
+}
+
+/** A light, reusable easing helper for screen transitions. */
+function fadeAmount(t, duration) {
+  return clamp(t / duration, 0, 1);
+}
+
+
+
+/** Expanding shock rings and spark shards, spawned where an event happened. */
+class Bursts {
+  constructor() {
+    this.items = [];
+  }
+
+  ring(x, y, opts = {}) {
+    this.items.push({
+      kind: 'ring', x, y, t: 0, life: opts.life || 0.42,
+      r0: opts.r0 || 26, r1: opts.r1 || 150,
+      color: opts.color || 'rgba(255,255,255,1)', width: opts.width || 5,
+    });
+  }
+
+  sparks(x, y, n, color) {
+    for (let i = 0; i < n; i += 1) {
+      const a = (i / n) * TAU + Math.random() * 0.5;
+      const v = 180 + Math.random() * 320;
+      this.items.push({
+        kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+        t: 0, life: 0.38 + Math.random() * 0.22, color, len: 5 + Math.random() * 9,
+      });
+    }
+    if (this.items.length > 220) this.items.splice(0, this.items.length - 220);
+  }
+
+  update(dt) {
+    for (let i = this.items.length - 1; i >= 0; i -= 1) {
+      const b = this.items[i];
+      b.t += dt;
+      if (b.kind === 'spark') {
+        b.x += b.vx * dt; b.y += b.vy * dt;
+        b.vx *= 0.92; b.vy *= 0.92;
+      }
+      if (b.t >= b.life) this.items.splice(i, 1);
+    }
+  }
+
+  draw(ctx) {
+    if (!this.items.length) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const b of this.items) {
+      const k = clamp(b.t / b.life, 0, 1);
+      const a = 1 - k;
+      if (b.kind === 'ring') {
+        const r = b.r0 + (b.r1 - b.r0) * (1 - Math.pow(1 - k, 2.2));
+        ctx.globalAlpha = a * a;
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = b.width * a + 0.6;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, r, 0, TAU);
+        ctx.stroke();
+      } else {
+        ctx.globalAlpha = a;
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = 2.2;
+        const nl = Math.hypot(b.vx, b.vy) || 1;
+        ctx.beginPath();
+        ctx.moveTo(b.x, b.y);
+        ctx.lineTo(b.x - (b.vx / nl) * b.len * a, b.y - (b.vy / nl) * b.len * a);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+}
+
+__exports.Bloom = Bloom;
+__exports.PostFX = PostFX;
+__exports.Popups = Popups;
+__exports.fadeAmount = fadeAmount;
+__exports.Bursts = Bursts;
+__exports.lerp = lerp;
+__exports.rgba = rgba;
+
+};
+// ── gfx/hud.js ──
+__defs["gfx/hud.js"] = function (__exports, __require) {
+// Heads-up display. Deliberately few elements, large type, high contrast: it has to
+// stay readable on a phone, and in a 25%-scaled screenshot.
+const { clamp, rgba, TAU } = __require("core/mathx.js");
+const { label, measure, roundRect, tabular } = __require("gfx/draw.js");
+const { multiplier } = __require("core/scoring.js");
+
+const PANEL = 'rgba(6,12,22,0.52)';
+const EDGE = 'rgba(255,255,255,0.10)';
+
+function fmt(n) {
+  return String(Math.max(0, Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '\u2009');
+}
+
+function fmtTime(s) {
+  const t = Math.max(0, s);
+  const m = Math.floor(t / 60);
+  const sec = Math.floor(t % 60);
+  return `${m}:${String(sec).padStart(2, '0')}`;
+}
+
+function scrims(ctx, w, h) {
+  const top = ctx.createLinearGradient(0, 0, 0, 128);
+  top.addColorStop(0, 'rgba(2,6,14,0.55)');
+  top.addColorStop(1, 'rgba(2,6,14,0)');
+  ctx.fillStyle = top;
+  ctx.fillRect(0, 0, w, 128);
+  const bot = ctx.createLinearGradient(0, h - 150, 0, h);
+  bot.addColorStop(0, 'rgba(2,6,14,0)');
+  bot.addColorStop(1, 'rgba(2,6,14,0.62)');
+  ctx.fillStyle = bot;
+  ctx.fillRect(0, h - 150, w, 150);
+}
+
+function comboBadge(ctx, x, y, combo) {
+  if (combo < 3) return;
+  const m = multiplier(combo);
+  const text = `\u00d7${m}`;
+  const w = measure(ctx, text, 26, 900) + 30;
+  const pulse = 1 + 0.06 * Math.sin(performance.now() / 120);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(pulse, pulse);
+  roundRect(ctx, 0, -26, w, 34, 10);
+  ctx.fillStyle = m >= 6 ? 'rgba(255,196,64,0.92)' : 'rgba(34,226,214,0.88)';
+  ctx.fill();
+  label(ctx, text, w / 2, 0, {
+    size: 26, weight: 900, align: 'center', color: m >= 6 ? '#2a1704' : '#04211f',
+  });
+  ctx.restore();
+}
+
+function gauge(ctx, cx, cy, r, value, max, labelText, unit, color) {
+  const start = Math.PI * 0.78;
+  const end = Math.PI * 2.22;
+  ctx.save();
+  // dial plate
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, TAU);
+  ctx.fillStyle = 'rgba(6,12,22,0.55)';
+  ctx.fill();
+  ctx.strokeStyle = EDGE;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // track
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 9, start, end);
+  ctx.strokeStyle = 'rgba(255,255,255,0.13)';
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  // filled arc
+  const t = clamp(value / max, 0, 1);
+  const grad = ctx.createLinearGradient(cx - r, cy, cx + r, cy);
+  grad.addColorStop(0, color);
+  grad.addColorStop(1, '#f4fffd');
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 9, start, start + (end - start) * t);
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 7;
+  ctx.stroke();
+
+  // ticks
+  for (let i = 0; i <= 6; i += 1) {
+    const a = start + ((end - start) * i) / 6;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * (r - 17), cy + Math.sin(a) * (r - 17));
+    ctx.lineTo(cx + Math.cos(a) * (r - 21), cy + Math.sin(a) * (r - 21));
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  label(ctx, String(Math.round(value)), cx, cy + 4, {
+    size: 30, weight: 800, align: 'center', color: '#ffffff',
+  });
+  label(ctx, unit, cx, cy + 24, {
+    size: 11, weight: 700, align: 'center', color: 'rgba(255,255,255,0.6)', letter: 1.2,
+  });
+  label(ctx, labelText, cx, cy - r + 2, {
+    size: 10, weight: 800, align: 'center', color: 'rgba(255,255,255,0.55)', letter: 2,
+  });
+}
+
+function drawHud(ctx, { state, level, cam, time }) {
+  const w = cam.W, h = cam.H;
+  scrims(ctx, w, h);
+
+  // --- score ------------------------------------------------------------------
+  label(ctx, 'SCORE', 46, 52, { size: 12, weight: 800, color: 'rgba(255,255,255,0.55)', letter: 2.6 });
+  tabular(ctx, fmt(state.score), 46, 96, 46, 800, '#ffffff', 'left');
+  const scoreW = measure(ctx, fmt(state.score), 46, 800, '"SF Mono", "JetBrains Mono", ui-monospace, monospace');
+  comboBadge(ctx, 46 + scoreW + 18, 96, state.combo);
+
+  // --- clock ------------------------------------------------------------------
+  const low = state.timeLeft <= 10;
+  const pulse = low ? 0.65 + 0.35 * Math.sin(time * 9) : 1;
+  const tc = low ? `rgba(255,${Math.round(90 + 80 * pulse)},80,1)` : '#ffffff';
+  label(ctx, level.title.toUpperCase(), w / 2, 40, {
+    size: 12, weight: 700, align: 'center', color: 'rgba(255,255,255,0.6)', letter: 2.4,
+  });
+  label(ctx, fmtTime(state.timeLeft), w / 2, 88, {
+    size: 44, weight: 800, align: 'center', color: tc,
+  });
+  // thin time bar
+  const tb = 140, tx = w / 2 - tb / 2;
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  roundRect(ctx, tx, 100, tb, 4, 2);
+  ctx.fill();
+  ctx.fillStyle = low ? '#ff6b5e' : 'rgba(255,255,255,0.75)';
+  const frac = clamp(state.timeLeft / (level.timeLimit + 40), 0, 1);
+  roundRect(ctx, tx, 100, tb * frac, 4, 2);
+  ctx.fill();
+
+  // --- stats ------------------------------------------------------------------
+  const stats = [
+    ['ANNEAUX', String(state.rings)],
+    ['FRÔLÉS', String(state.grazes)],
+    ['RATÉS', String(state.misses)],
+  ];
+  for (let i = 0; i < stats.length; i += 1) {
+    const [k, v] = stats[i];
+    const sx = w - 46 - (stats.length - 1 - i) * 92;
+    tabular(ctx, v, sx, 62, 24, 800, i === 2 && state.misses ? '#ff9a8f' : '#ffffff', 'right');
+    label(ctx, k, sx, 82, { size: 9, weight: 700, align: 'right', color: 'rgba(255,255,255,0.45)', letter: 1.4 });
+  }
+
+  // --- gauges -----------------------------------------------------------------
+  gauge(ctx, 92, h - 84, 52, state.speed * 3.6, 340, 'VITESSE', 'KM/H', level.ring.light);
+  // altitude tape
+  const ax = 176, ay0 = h - 140, ay1 = h - 28;
+  ctx.fillStyle = PANEL;
+  roundRect(ctx, ax, ay0, 66, ay1 - ay0, 10);
+  ctx.fill();
+  ctx.strokeStyle = EDGE;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  const alt = 1000 + state.camY * 120;
+  tabular(ctx, `${Math.round(alt)}`, ax + 33, ay0 + 34, 20, 800, '#ffffff', 'center');
+  label(ctx, 'ALT', ax + 33, ay0 + 14, { size: 9, weight: 800, align: 'center', color: 'rgba(255,255,255,0.5)', letter: 1.6 });
+  // vertical ladder
+  for (let i = 0; i < 5; i += 1) {
+    const yy = ay0 + 48 + i * 11;
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fillRect(ax + 8, yy, i % 2 ? 10 : 18, 1.5);
+  }
+  ctx.fillStyle = level.ring.light;
+  ctx.fillRect(ax + 8, ay0 + 64 - clamp(state.camY, -2, 2) * 10, 44, 2);
+
+  // --- boost bar ---------------------------------------------------------------
+  const bw = 300, bx = w / 2 - bw / 2, by = h - 52;
+  label(ctx, 'POUSSÉE', bx, by - 12, { size: 10, weight: 800, color: 'rgba(255,255,255,0.55)', letter: 2 });
+  ctx.fillStyle = 'rgba(8,14,24,0.6)';
+  roundRect(ctx, bx, by, bw, 14, 7);
+  ctx.fill();
+  ctx.strokeStyle = EDGE;
+  ctx.stroke();
+  const bg = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+  bg.addColorStop(0, '#1fd6cb');
+  bg.addColorStop(0.7, '#5ceef0');
+  bg.addColorStop(1, '#b6fbff');
+  ctx.fillStyle = state.heat > 0.9 ? 'rgba(255,120,90,0.95)' : bg;
+  roundRect(ctx, bx + 2, by + 2, Math.max(2, (bw - 4) * clamp(state.boost, 0, 1)), 10, 5);
+  ctx.fill();
+  if (state.heat > 0.05) {
+    ctx.fillStyle = `rgba(255,90,60,${0.25 + state.heat * 0.5})`;
+    roundRect(ctx, bx + 2, by + 2, (bw - 4) * clamp(state.heat, 0, 1), 10, 5);
+    ctx.fill();
+  }
+  label(ctx, 'MAJ / ESPACE', w / 2, by + 28, {
+    size: 10, weight: 600, align: 'center', color: 'rgba(255,255,255,0.35)', letter: 1.2,
+  });
+
+  // --- progress ---------------------------------------------------------------
+  const pw = 210, px = w - 46 - pw, py = h - 44;
+  label(ctx, 'PARCOURS', px, py - 12, { size: 10, weight: 800, color: 'rgba(255,255,255,0.55)', letter: 2 });
+  ctx.fillStyle = 'rgba(8,14,24,0.6)';
+  roundRect(ctx, px, py, pw, 8, 4);
+  ctx.fill();
+  ctx.fillStyle = level.ring.light;
+  roundRect(ctx, px, py, pw * clamp(state.dist / state.goal, 0, 1), 8, 4);
+  ctx.fill();
+
+  // --- reticle ----------------------------------------------------------------
+  const cx = w / 2, cy = h * 0.5;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 1.4;
+  for (const [dx, dy, len] of [[1, 0, 14], [-1, 0, 14], [0, 1, 10], [0, -1, 10]]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + dx * 8, cy + dy * 8);
+    ctx.lineTo(cx + dx * (8 + len), cy + dy * (8 + len));
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.arc(cx, cy, 2.2, 0, TAU);
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.fill();
+  ctx.restore();
+
+  // hit flash handled by post FX; here only a thin damage frame
+  if (state.hitFlash > 0.02) {
+    ctx.strokeStyle = `rgba(255,70,60,${state.hitFlash * 0.5})`;
+    ctx.lineWidth = 10;
+    ctx.strokeRect(5, 5, w - 10, h - 10);
+  }
+}
+
+/** Minimal HUD used behind menus so the demo flight still reads as a game. */
+function drawHudGhost(ctx, cam, level) {
+  label(ctx, level.title.toUpperCase(), 46, 56, {
+    size: 12, weight: 800, color: 'rgba(255,255,255,0.45)', letter: 3,
+  });
+  label(ctx, level.subtitle, 46, 78, {
+    size: 13, weight: 500, color: 'rgba(255,255,255,0.3)',
+  });
+}
+
+__exports.drawHud = drawHud;
+__exports.drawHudGhost = drawHudGhost;
+
+};
+// ── ui/screens.js ──
+__defs["ui/screens.js"] = function (__exports, __require) {
+// Menus and end-of-run screens. Same visual language as the HUD: dark glass, one
+// accent colour per level, gold reserved for records and rank S.
+const { clamp, rgba, TAU } = __require("core/mathx.js");
+const { label, measure, roundRect } = __require("gfx/draw.js");
+const { LEVELS } = __require("core/levels.js");
+const { parFor, rankFor, runBonus } = __require("core/scoring.js");
+
+const GOLD = '#ffd45c';
+const RANK_COLOR = { S: '#ffd45c', A: '#2ff0e0', B: '#7fb8ff', C: '#c3d0dd', D: '#ff8f7a' };
+
+function fmt(n) {
+  return String(Math.max(0, Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '\u2009');
+}
+
+function pillButton(ctx, x, y, text, opts = {}) {
+  const size = opts.size || 16;
+  const w = measure(ctx, text, size, 800, '"Inter", system-ui, sans-serif', 1.6) + 46;
+  const h = opts.h || 46;
+  roundRect(ctx, x, y, w, h, h / 2);
+  ctx.fillStyle = opts.fill || 'rgba(255,255,255,0.95)';
+  ctx.fill();
+  if (opts.stroke) {
+    ctx.strokeStyle = opts.stroke;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+  label(ctx, text, x + w / 2, y + h / 2 + size * 0.35, {
+    size, weight: 800, align: 'center', color: opts.color || '#06121c', letter: 1.6,
+  });
+  return w;
+}
+
+function keyCap(ctx, x, y, key, text) {
+  const kw = Math.max(26, measure(ctx, key, 12, 800) + 16);
+  roundRect(ctx, x, y - 13, kw, 24, 6);
+  ctx.fillStyle = 'rgba(255,255,255,0.10)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  label(ctx, key, x + kw / 2, y + 4, { size: 12, weight: 800, align: 'center', color: 'rgba(255,255,255,0.8)' });
+  label(ctx, text, x + kw + 8, y + 4, { size: 12, weight: 500, color: 'rgba(255,255,255,0.45)' });
+  return kw + 8 + measure(ctx, text, 12, 500);
+}
+
+function drawTitle(ctx, cam, app) {
+  const w = cam.W, h = cam.H;
+  const x0Title = 92 + 150;
+  // Left gradient scrim so the logotype always sits on darkness.
+  const g = ctx.createLinearGradient(0, 0, w * 0.6, h * 0.9);
+  g.addColorStop(0, 'rgba(3,7,15,0.8)');
+  g.addColorStop(0.42, 'rgba(3,7,15,0.42)');
+  g.addColorStop(1, 'rgba(3,7,15,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  const gl = ctx.createRadialGradient(x0Title, 250, 40, x0Title, 250, 460);
+  gl.addColorStop(0, 'rgba(3,7,15,0.55)');
+  gl.addColorStop(1, 'rgba(3,7,15,0)');
+  ctx.fillStyle = gl;
+  ctx.fillRect(0, 0, w * 0.75, h);
+  const gb = ctx.createLinearGradient(0, h - 180, 0, h);
+  gb.addColorStop(0, 'rgba(3,7,15,0)');
+  gb.addColorStop(1, 'rgba(3,7,15,0.9)');
+  ctx.fillStyle = gb;
+  ctx.fillRect(0, h - 180, w, 180);
+
+  const x = 92;
+  label(ctx, 'MAKEFUN · ENTRÉE 01', x, 132, {
+    size: 11, weight: 800, color: 'rgba(255,255,255,0.4)', letter: 3.4,
+  });
+
+  // Logotype with a vertical metallic gradient.
+  const tg = ctx.createLinearGradient(0, 178, 0, 306);
+  tg.addColorStop(0, '#ffffff');
+  tg.addColorStop(0.52, '#d9f7f4');
+  tg.addColorStop(1, '#7fd6cf');
+  ctx.save();
+  ctx.font = '800 132px "Inter", "Helvetica Neue", system-ui, sans-serif';
+  ctx.letterSpacing = '6px';
+  ctx.textBaseline = 'alphabetic';
+  ctx.shadowColor = 'rgba(47,240,224,0.35)';
+  ctx.shadowBlur = 42;
+  ctx.fillStyle = tg;
+  ctx.fillText('ALIZÉS', x - 6, 296);
+  ctx.restore();
+
+  ctx.fillStyle = GOLD;
+  ctx.fillRect(x, 318, 118, 3);
+  label(ctx, 'CANYON OF RINGS', x + 134, 330, {
+    size: 15, weight: 700, color: 'rgba(255,255,255,0.62)', letter: 5.2,
+  });
+
+  label(ctx, 'Trois descentes, une seule ligne de vol.', x, 388, {
+    size: 21, weight: 500, color: 'rgba(255,255,255,0.86)',
+  });
+  label(ctx, 'Traverse les anneaux, enchaîne les frôlements, ne touche pas la roche.', x, 418, {
+    size: 15, weight: 400, color: 'rgba(255,255,255,0.5)',
+  });
+
+  // CTA
+  const pulse = 0.72 + 0.28 * Math.sin(app.time * 3.4);
+  ctx.save();
+  ctx.globalAlpha = 0.55 + 0.45 * pulse;
+  pillButton(ctx, x, 462, 'ENTRÉE', { size: 17, h: 52, fill: '#f2fffd' });
+  ctx.restore();
+  label(ctx, 'ou appuie sur ESPACE', x + 168, 494, {
+    size: 13, weight: 500, color: 'rgba(255,255,255,0.45)',
+  });
+
+  // Level strip
+  let ly = 556;
+  for (let i = 0; i < LEVELS.length; i += 1) {
+    const L = LEVELS[i];
+    const on = i === app.levelIndex;
+    const cw = 210;
+    const cx = x + i * (cw + 12);
+    roundRect(ctx, cx, ly, cw, 48, 10);
+    ctx.fillStyle = on ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.035)';
+    ctx.fill();
+    ctx.strokeStyle = on ? rgba(L.ring.light, 0.75) : 'rgba(255,255,255,0.10)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = L.ring.light;
+    ctx.beginPath();
+    ctx.arc(cx + 22, ly + 24, 5, 0, TAU);
+    ctx.fill();
+    label(ctx, `${i + 1}. ${L.title}`, cx + 36, ly + 22, {
+      size: 13, weight: 700, color: on ? '#ffffff' : 'rgba(255,255,255,0.62)',
+    });
+    const best = app.bests[L.id] || 0;
+    label(ctx, best ? `record ${fmt(best)}` : 'jamais joué', cx + 36, ly + 38, {
+      size: 11, weight: 500, color: 'rgba(255,255,255,0.35)',
+    });
+  }
+
+  // Hints, bottom left.
+  let hx = x;
+  hx += keyCap(ctx, hx, h - 58, '← →', 'niveau') + 22;
+  hx += keyCap(ctx, hx, h - 58, 'M', 'son') + 22;
+  hx += keyCap(ctx, hx, h - 58, 'F', 'plein écran') + 22;
+
+  label(ctx, 'v4.0 · 100 % hors-ligne · souris, clavier ou tactile', x, h - 24, {
+    size: 11, weight: 500, color: 'rgba(255,255,255,0.3)',
+  });
+}
+
+function drawSelect(ctx, cam, app) {
+  const w = cam.W, h = cam.H;
+  ctx.fillStyle = 'rgba(3,7,15,0.78)';
+  ctx.fillRect(0, 0, w, h);
+
+  label(ctx, 'CHOISIS TA DESCENTE', 92, 126, {
+    size: 12, weight: 800, color: 'rgba(255,255,255,0.5)', letter: 3.4,
+  });
+  label(ctx, 'Trois terrains, trois vitesses.', 92, 176, {
+    size: 34, weight: 800, color: '#ffffff',
+  });
+
+  const cw = 330, ch = 292, gap = 26;
+  const total = cw * 3 + gap * 2;
+  let x = (w - total) / 2;
+  const y = 226;
+  for (let i = 0; i < LEVELS.length; i += 1) {
+    const L = LEVELS[i];
+    const on = i === app.levelIndex;
+    const lift = on ? -8 : 0;
+    roundRect(ctx, x, y + lift, cw, ch, 18);
+    ctx.fillStyle = on ? 'rgba(12,20,32,0.92)' : 'rgba(8,14,24,0.72)';
+    ctx.fill();
+    ctx.strokeStyle = on ? rgba(L.ring.light, 0.9) : 'rgba(255,255,255,0.10)';
+    ctx.lineWidth = on ? 2 : 1;
+    ctx.stroke();
+
+    // Palette preview
+    ctx.save();
+    roundRect(ctx, x + 1, y + lift + 1, cw - 2, 108, 17);
+    ctx.clip();
+    const pg = ctx.createLinearGradient(0, y + lift, 0, y + lift + 108);
+    for (const [stop, color] of L.sky) pg.addColorStop(stop, color);
+    ctx.fillStyle = pg;
+    ctx.fillRect(x, y + lift, cw, 108);
+    // a hint of rock at the bottom of the preview
+    const rg = ctx.createLinearGradient(0, y + lift + 62, 0, y + lift + 108);
+    rg.addColorStop(0, 'rgba(0,0,0,0)');
+    rg.addColorStop(1, rgba(L.rock[1], 0.95));
+    ctx.fillStyle = rg;
+    ctx.fillRect(x, y + lift + 62, cw, 46);
+    // ring glyph
+    ctx.strokeStyle = rgba(L.ring.lit, 0.9);
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.ellipse(x + cw * 0.68, y + lift + 58, 30, 30, 0, 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+
+    label(ctx, String(i + 1).padStart(2, '0'), x + 22, y + lift + 148, {
+      size: 12, weight: 800, color: rgba(L.ring.light, 0.9), letter: 2,
+    });
+    label(ctx, L.title, x + 22, y + lift + 182, { size: 25, weight: 800, color: '#ffffff' });
+    label(ctx, L.subtitle, x + 22, y + lift + 204, { size: 13, weight: 400, color: 'rgba(255,255,255,0.5)' });
+
+    // Difficulty pips
+    for (let d = 0; d < 3; d += 1) {
+      ctx.beginPath();
+      ctx.arc(x + 26 + d * 14, y + lift + 228, 4, 0, TAU);
+      ctx.fillStyle = d < Math.round(L.difficulty + 0.5) ? L.ring.lit : 'rgba(255,255,255,0.16)';
+      ctx.fill();
+    }
+    label(ctx, `${L.timeLimit} s`, x + 78, y + lift + 233, {
+      size: 11, weight: 600, color: 'rgba(255,255,255,0.45)',
+    });
+
+    const best = app.bests[L.id] || 0;
+    label(ctx, best ? `RECORD ${fmt(best)}` : 'AUCUN RECORD', x + 22, y + lift + 262, {
+      size: 11, weight: 700, color: best ? GOLD : 'rgba(255,255,255,0.32)', letter: 1.4,
+    });
+    label(ctx, on ? 'ENTRÉE POUR VOLER' : 'CLIC POUR CHOISIR', x + cw - 22, y + lift + 262, {
+      size: 11, weight: 700, align: 'right', color: on ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.3)', letter: 1.2,
+    });
+    x += cw + gap;
+  }
+
+  label(ctx, 'ÉCHAP RETOUR · ← → CHOISIR · ENTRÉE VOLER', w / 2, h - 56, {
+    size: 12, weight: 600, align: 'center', color: 'rgba(255,255,255,0.4)', letter: 2,
+  });
+}
+
+function drawPause(ctx, cam, app) {
+  const w = cam.W, h = cam.H;
+  ctx.fillStyle = 'rgba(3,7,15,0.66)';
+  ctx.fillRect(0, 0, w, h);
+  const panelW = 420, panelH = 320;
+  const px = (w - panelW) / 2, py = (h - panelH) / 2;
+  roundRect(ctx, px, py, panelW, panelH, 20);
+  ctx.fillStyle = 'rgba(9,15,26,0.94)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  label(ctx, 'PAUSE', px + panelW / 2, py + 76, {
+    size: 36, weight: 800, align: 'center', color: '#ffffff', letter: 6,
+  });
+  label(ctx, LEVELS[app.levelIndex].title, px + panelW / 2, py + 102, {
+    size: 13, weight: 600, align: 'center', color: 'rgba(255,255,255,0.45)',
+  });
+  const items = [
+    ['ÉCHAP', 'reprendre'],
+    ['R', 'recommencer'],
+    ['Q', 'menu principal'],
+    ['M', app.muted ? 'son coupé' : 'son actif'],
+  ];
+  items.forEach(([k, v], i) => {
+    const yy = py + 150 + i * 34;
+    roundRect(ctx, px + 70, yy - 16, 46, 24, 6);
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    ctx.fill();
+    label(ctx, k, px + 93, yy + 1, { size: 11, weight: 800, align: 'center', color: 'rgba(255,255,255,0.8)' });
+    label(ctx, v, px + 132, yy + 1, { size: 14, weight: 500, color: 'rgba(255,255,255,0.7)' });
+  });
+}
+
+function drawResults(ctx, cam, app) {
+  const w = cam.W, h = cam.H;
+  const r = app.results;
+  ctx.fillStyle = 'rgba(3,7,15,0.8)';
+  ctx.fillRect(0, 0, w, h);
+
+  const panelW = 780, panelH = 500;
+  const px = (w - panelW) / 2, py = (h - panelH) / 2 - 8;
+  roundRect(ctx, px, py, panelW, panelH, 22);
+  ctx.fillStyle = 'rgba(9,15,26,0.95)';
+  ctx.fill();
+  ctx.strokeStyle = rgba(r.rank === 'S' ? GOLD : 'rgba(255,255,255,1)', r.rank === 'S' ? 0.7 : 0.13);
+  ctx.lineWidth = r.rank === 'S' ? 2 : 1;
+  ctx.stroke();
+
+  const level = LEVELS[app.levelIndex];
+  label(ctx, `DESCENTE ${level.number} · ${level.title.toUpperCase()}`, px + 44, py + 48, {
+    size: 12, weight: 800, color: 'rgba(255,255,255,0.45)', letter: 2.6,
+  });
+  label(ctx, 'TERMINÉ', px + 44, py + 86, { size: 30, weight: 800, color: '#ffffff' });
+
+  // Rank letter
+  const rk = RANK_COLOR[r.rank] || '#fff';
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.font = '900 168px "Inter", system-ui, sans-serif';
+  ctx.shadowColor = rgba(rk, 0.55);
+  ctx.shadowBlur = 46;
+  ctx.fillStyle = rk;
+  ctx.fillText(r.rank, px + 150, py + 262);
+  ctx.restore();
+  label(ctx, 'RANG', px + 150, py + 300, {
+    size: 11, weight: 800, align: 'center', color: 'rgba(255,255,255,0.4)', letter: 3,
+  });
+  if (r.record) {
+    label(ctx, 'NOUVEAU RECORD', px + 150, py + 330, {
+      size: 12, weight: 800, align: 'center', color: GOLD, letter: 1.6,
+    });
+  }
+
+  // Divider
+  ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(px + 256, py + 120);
+  ctx.lineTo(px + 256, py + 350);
+  ctx.stroke();
+
+  // Score total
+  label(ctx, 'SCORE', px + 300, py + 140, { size: 11, weight: 800, color: 'rgba(255,255,255,0.4)', letter: 2.6 });
+  ctx.save();
+  ctx.font = '800 74px "SF Mono", "JetBrains Mono", ui-monospace, monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(fmt(r.score), px + 296, py + 214);
+  ctx.restore();
+
+  const rows = [
+    ['Anneaux traversés', `${r.rings}`, rk],
+    ['Anneaux d\u2019or', `${r.golds}`, r.golds ? GOLD : 'rgba(255,255,255,0.4)'],
+    ['Frôlements', `${r.grazes}`, '#ffffff'],
+    ['Anneaux ratés', `${r.misses}`, r.misses ? '#ff9a8f' : '#ffffff'],
+    ['Roche touchée', `${r.hits}`, r.hits ? '#ff9a8f' : '#ffffff'],
+    ['Bonus de chaîne', `+${fmt(r.bonus)}`, r.bonus >= 0 ? '#9ff5e8' : '#ff9a8f'],
+  ];
+  rows.forEach(([k, v, color], i) => {
+    const yy = py + 250 + i * 25;
+    label(ctx, k, px + 300, yy, { size: 13, weight: 500, color: 'rgba(255,255,255,0.55)' });
+    label(ctx, v, px + panelW - 44, yy, { size: 14, weight: 700, align: 'right', color });
+  });
+
+  // Footer
+  const by = py + panelH - 74;
+  const label2 = app.campaignDone ? 'REJOUER LA CAMPAGNE' : (app.levelIndex < 2 ? 'DESCENTE SUIVANTE' : 'RECOMMENCER');
+  const bw = pillButton(ctx, px + 44, by, `${label2} · ENTRÉE`, { size: 14, h: 44, fill: '#f2fffd' });
+  pillButton(ctx, px + 44 + bw + 14, by, 'REJOUER · R', {
+    size: 14, h: 44, fill: 'rgba(255,255,255,0.10)', color: '#ffffff', stroke: 'rgba(255,255,255,0.2)',
+  });
+  pillButton(ctx, px + 44 + bw + 14 + measure(ctx, 'REJOUER · R', 14, 800, '"Inter", system-ui, sans-serif', 1.6) + 60, by, 'MENU · Q', {
+    size: 14, h: 44, fill: 'rgba(255,255,255,0.10)', color: '#ffffff', stroke: 'rgba(255,255,255,0.2)',
+  });
+
+  if (app.campaignDone) {
+    label(ctx, `CAMPAGNE : ${fmt(app.campaignScore)} pts`, px + panelW - 44, by + 28, {
+      size: 15, weight: 800, align: 'right', color: GOLD,
+    });
+  } else {
+    label(ctx, `PAR ${fmt(parFor(app.levelIndex))}`, px + panelW - 44, by + 28, {
+      size: 12, weight: 600, align: 'right', color: 'rgba(255,255,255,0.35)',
+    });
+  }
+}
+
+function computeResults(app, state) {
+  const level = LEVELS[app.levelIndex];
+  const bonus = runBonus({
+    rings: state.rings, misses: state.misses, bestCombo: state.bestCombo, hits: state.hits,
+  });
+  const score = Math.max(0, state.score + bonus);
+  const par = parFor(app.levelIndex);
+  return {
+    score, bonus, rank: rankFor(score, par),
+    rings: state.rings, golds: state.golds, grazes: state.grazes, misses: state.misses, hits: state.hits,
+  };
+}
+
+__exports.drawTitle = drawTitle;
+__exports.drawSelect = drawSelect;
+__exports.drawPause = drawPause;
+__exports.drawResults = drawResults;
+__exports.computeResults = computeResults;
+
+};
+// ── audio.js ──
+__defs["audio.js"] = function (__exports, __require) {
+// Procedural audio: engine drone, wind, and one-shot effects synthesised at runtime so
+// the entry ships no sound files at all. Started on the first user gesture.
+class AudioEngine {
+  constructor() {
+    this.ready = false;
+    this.muted = false;
+    this.speed = 0.5;
+    this.boosting = false;
+  }
+
+  start() {
+    if (this.ready) return;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ac = new Ctx();
+    this.ac = ac;
+    this.master = ac.createGain();
+    this.master.gain.value = 0.5;
+    this.master.connect(ac.destination);
+
+    // --- engine: two detuned saws through a lowpass ---------------------------
+    this.engGain = ac.createGain();
+    this.engGain.gain.value = 0.0;
+    this.engFilter = ac.createBiquadFilter();
+    this.engFilter.type = 'lowpass';
+    this.engFilter.frequency.value = 420;
+    this.engFilter.Q.value = 6;
+    this.engFilter.connect(this.engGain);
+    this.engGain.connect(this.master);
+
+    this.oscA = ac.createOscillator();
+    this.oscA.type = 'sawtooth';
+    this.oscA.frequency.value = 62;
+    this.oscB = ac.createOscillator();
+    this.oscB.type = 'square';
+    this.oscB.frequency.value = 93;
+    const bGain = ac.createGain();
+    bGain.gain.value = 0.24;
+    this.oscA.connect(this.engFilter);
+    this.oscB.connect(bGain);
+    bGain.connect(this.engFilter);
+    this.oscA.start();
+    this.oscB.start();
+
+    // --- wind: looping noise through a bandpass --------------------------------
+    const len = 2 * ac.sampleRate;
+    const buf = ac.createBuffer(1, len, ac.sampleRate);
+    const data = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i += 1) {
+      const white = Math.random() * 2 - 1;
+      last = 0.98 * last + 0.02 * white;
+      data[i] = last * 3.2;
+    }
+    this.noiseBuf = buf;
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    this.windFilter = ac.createBiquadFilter();
+    this.windFilter.type = 'bandpass';
+    this.windFilter.frequency.value = 700;
+    this.windFilter.Q.value = 0.7;
+    this.windGain = ac.createGain();
+    this.windGain.gain.value = 0.0;
+    src.connect(this.windFilter);
+    this.windFilter.connect(this.windGain);
+    this.windGain.connect(this.master);
+    src.start();
+
+    this.ready = true;
+    this.engGain.gain.linearRampToValueAtTime(0.16, ac.currentTime + 1.2);
+    this.windGain.gain.linearRampToValueAtTime(0.05, ac.currentTime + 1.6);
+  }
+
+  resume() {
+    if (this.ac && this.ac.state === 'suspended') this.ac.resume();
+  }
+
+  setMuted(m) {
+    this.muted = m;
+    if (this.master) this.master.gain.value = m ? 0 : 0.5;
+  }
+
+  /** Called every frame while flying; ratio is speed / cruise (0.3 .. 2). */
+  setFlight(ratio, boosting) {
+    if (!this.ready) return;
+    const t = this.ac.currentTime;
+    const r = Math.max(0.2, Math.min(2, ratio));
+    this.oscA.frequency.setTargetAtTime(52 + r * 34, t, 0.12);
+    this.oscB.frequency.setTargetAtTime(78 + r * 52, t, 0.12);
+    this.engFilter.frequency.setTargetAtTime(300 + r * 620 + (boosting ? 400 : 0), t, 0.1);
+    this.windFilter.frequency.setTargetAtTime(420 + r * 520, t, 0.15);
+    this.windGain.gain.setTargetAtTime(0.03 + r * 0.035 + (boosting ? 0.03 : 0), t, 0.15);
+  }
+
+  setIdle() {
+    if (!this.ready) return;
+    const t = this.ac.currentTime;
+    this.oscA.frequency.setTargetAtTime(44, t, 0.3);
+    this.oscB.frequency.setTargetAtTime(66, t, 0.3);
+    this.windGain.gain.setTargetAtTime(0.012, t, 0.4);
+  }
+
+  blip(freq, dur = 0.12, type = 'sine', gain = 0.18, slide = 0) {
+    if (!this.ready || this.muted) return;
+    const ac = this.ac;
+    const t = ac.currentTime;
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g);
+    g.connect(this.master);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+
+  noise(dur = 0.3, gain = 0.22, freq = 900, type = 'bandpass') {
+    if (!this.ready || this.muted) return;
+    const ac = this.ac;
+    const t = ac.currentTime;
+    const src = ac.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const f = ac.createBiquadFilter();
+    f.type = type;
+    f.frequency.setValueAtTime(freq, t);
+    f.frequency.exponentialRampToValueAtTime(Math.max(80, freq * 0.25), t + dur);
+    const g = ac.createGain();
+    g.gain.setValueAtTime(gain, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.master);
+    src.start(t);
+    src.stop(t + dur + 0.02);
+  }
+
+  ring(gold = false) {
+    const base = gold ? 660 : 520;
+    this.blip(base, 0.16, 'sine', 0.16, 120);
+    setTimeout(() => this.blip(base * 1.5, 0.18, 'sine', 0.12, 80), 55);
+  }
+
+  graze() {
+    this.blip(1180, 0.07, 'triangle', 0.09, -260);
+  }
+
+  hit() {
+    this.noise(0.42, 0.3, 1100, 'lowpass');
+    this.blip(92, 0.32, 'sawtooth', 0.2, -40);
+  }
+
+  boostOn() {
+    this.noise(0.5, 0.18, 1800, 'bandpass');
+    this.blip(220, 0.4, 'triangle', 0.1, 260);
+  }
+
+  ui(up = true) {
+    this.blip(up ? 620 : 420, 0.09, 'triangle', 0.12, up ? 120 : -90);
+  }
+
+  fanfare() {
+    [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => this.blip(f, 0.3, 'sine', 0.13), i * 110));
+  }
+}
+
+__exports.AudioEngine = AudioEngine;
+
+};
+// ── main.js ──
+__defs["main.js"] = function (__exports, __require) {
+// ALIZÉS 4.0 — entry point. Owns the loop, the input, the screen state machine and
+// the frame composition (world → plane → bloom → post → HUD → menus).
+const { LEVELS, createField, ensureField, pruneField } = __require("core/levels.js");
+const { createState, nearestRing, step, autopilot } = __require("core/physics.js");
+const { clamp, lerp, noise1 } = __require("core/mathx.js");
+const { makeCamera, drawWorld, FOCAL } = __require("gfx/world.js");
+const { drawPlane, drawContrails } = __require("gfx/plane.js");
+const { Bloom, PostFX, Popups, Bursts } = __require("gfx/fx.js");
+const { drawHud } = __require("gfx/hud.js");
+const { drawTitle, drawSelect, drawPause, drawResults, computeResults } = __require("ui/screens.js");
+const { AudioEngine } = __require("audio.js");
+
+const W = 1280;
+const H = 720;
+const FIXED = 1 / 120;
+const BEST_KEY = 'alizes.v4.best';
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d', { alpha: false });
+ctx.imageSmoothingEnabled = true;
+
+const app = {
+  screen: 'title',
+  levelIndex: 0,
+  level: LEVELS[0],
+  field: null,
+  state: null,
+  camera: makeCamera(),
+  bloom: null,
+  post: new PostFX(),
+  popups: new Popups(),
+  bursts: new Bursts(),
+  contrails: [],
+  time: 0,
+  muted: false,
+  audio: new AudioEngine(),
+  bests: loadBests(),
+  results: null,
+  campaign: [],
+  campaignDone: false,
+  campaignScore: 0,
+  fade: 0,
+  frozen: false,
+  endTimer: 0,
+  demoT: 0,
+  quality: 'high',
+  stats: { frames: 0, slow: 0 },
+};
+
+function loadSettings() {
+  try {
+    return JSON.parse(localStorage.getItem('alizes.v4.settings') || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem('alizes.v4.settings', JSON.stringify({ muted: app.muted }));
+  } catch { /* private mode */ }
+}
+
+function loadBests() {
+  try {
+    return JSON.parse(localStorage.getItem(BEST_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveBests() {
+  try {
+    localStorage.setItem(BEST_KEY, JSON.stringify(app.bests));
+  } catch { /* private mode: records simply do not persist */ }
+}
+
+// --- canvas sizing ---------------------------------------------------------------
+let renderScale = 1;
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, app.quality === 'low' ? 1 : 1.75);
+  renderScale = dpr;
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+  canvas.style.width = `${Math.floor(W * scale)}px`;
+  canvas.style.height = `${Math.floor(H * scale)}px`;
+  app.bloom = new Bloom(W, H, app.quality === 'low' ? 0.18 : 0.26);
+}
+window.addEventListener('resize', resize);
+
+// --- run setup -------------------------------------------------------------------
+function startRun(index, opts = {}) {
+  app.levelIndex = clamp(index, 0, LEVELS.length - 1);
+  app.level = LEVELS[app.levelIndex];
+  const field = ensureField(createField(app.level), app.level, 1400);
+  const state = createState(app.level, field);
+  if (opts.simulateSeconds) {
+    simulate(state, field, opts.simulateSeconds, opts.until);
+  }
+  app.field = field;
+  app.state = state;
+  app.popups = new Popups();
+  app.bursts = new Bursts();
+  app.contrails = [];
+  app.camera = makeCamera();
+  app.camera.camX = state.camX;
+  app.camera.camY = state.camY * 0.8;
+  syncCamera(1, true);
+  app.screen = 'play';
+  app.fade = 0.6;
+  app.endTimer = 0;
+  app.results = null;
+  if (!opts.silent) app.audio.ui(true);
+}
+
+function simulate(state, field, seconds, until) {
+  let s = state;
+  const frames = Math.round(seconds / FIXED);
+  for (let i = 0; i < frames; i += 1) {
+    ensureField(field, app.level, s.dist + 1600);
+    if (i % 40 === 0) pruneField(field, s.dist);
+    const next = step(s, autopilot(s, field), FIXED, app.level, field).state;
+    s = next;
+    if (until && until(s, field)) break;
+    if (s.over) break;
+  }
+  // copy back into the state object the caller holds
+  Object.assign(state, s);
+  return state;
+}
+
+function syncCamera(dt, exact = false) {
+  const s = app.state;
+  const cam = app.camera;
+  if (!s) return;
+  const k = exact ? 1 : 1 - Math.exp(-dt * 8.5);
+  cam.dist = s.dist;
+  cam.camX = lerp(cam.camX, s.camX * 0.94, k);
+  cam.camY = lerp(cam.camY, s.camY * 0.78, k);
+  cam.pitch = lerp(cam.pitch, s.pitch, k);
+  cam.roll = lerp(cam.roll, s.roll, k);
+  cam.hz = H * 0.455 + cam.pitch * 54 + cam.camY * 7;
+  // FOV kick: the world breathes wider while boosting, which is what sells the speed.
+  const over = Math.max(0, s.speed / s.cruise - 1);
+  cam.focal = lerp(cam.focal, FOCAL * (1 - (s.boosting ? 0.115 : 0) - over * 0.055), k);
+  const sh = s.shake;
+  cam.sx = noise1(app.time * 61.3) * 15 * sh + noise1(app.time * 23.1) * 5 * sh;
+  cam.sy = noise1(app.time * 47.7) * 13 * sh;
+}
+
+// --- input -----------------------------------------------------------------------
+const keys = new Set();
+const pointer = { active: false, id: null, ox: 0, oy: 0, x: 0, y: 0 };
+let input = { x: 0, y: 0, boost: false, brake: false };
+let boostLatch = false;
+
+function keyDown(e) {
+  const k = e.key;
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Enter'].includes(k)) e.preventDefault();
+  keys.add(k.toLowerCase());
+  app.audio.start();
+  app.audio.resume();
+  if (k === 'm' || k === 'M') {
+    app.muted = !app.muted;
+    app.audio.setMuted(app.muted);
+    saveSettings();
+  }
+  if (k === 'f' || k === 'F') toggleFullscreen();
+  if (app.screen === 'title' || app.screen === 'select') {
+    if (k === 'ArrowLeft' || k === 'ArrowRight') {
+      const d = k === 'ArrowLeft' ? -1 : 1;
+      app.levelIndex = (app.levelIndex + d + LEVELS.length) % LEVELS.length;
+      app.level = LEVELS[app.levelIndex];
+      app.audio.ui(d > 0);
+      resetDemo();
+    }
+    if (k === '1' || k === '2' || k === '3') {
+      app.levelIndex = Number(k) - 1;
+      app.level = LEVELS[app.levelIndex];
+      app.audio.ui(true);
+      resetDemo();
+    }
+    if (k === 'Enter') {
+      if (app.screen === 'title') { app.screen = 'select'; app.audio.ui(true); resetDemo(); }
+      else startRun(app.levelIndex);
+    }
+  } else if (app.screen === 'play') {
+    if (k === 'Escape') { app.screen = 'pause'; app.audio.ui(false); }
+  } else if (app.screen === 'pause') {
+    if (k === 'Escape') { app.screen = 'play'; app.audio.ui(true); }
+    else if (k === 'r' || k === 'R') startRun(app.levelIndex);
+    else if (k === 'q' || k === 'Q') { app.screen = 'title'; resetDemo(); }
+    else if (k === 'Enter') { app.screen = 'play'; }
+  } else if (app.screen === 'results') {
+    if (k === 'Enter') nextLevel();
+    else if (k === 'r' || k === 'R') startRun(app.levelIndex);
+    else if (k === 'q' || k === 'Q') { app.screen = 'title'; resetDemo(); }
+  }
+}
+window.addEventListener('keydown', keyDown);
+window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+
+function toLocal(e) {
+  const r = canvas.getBoundingClientRect();
+  return {
+    x: ((e.clientX - r.left) / r.width) * W,
+    y: ((e.clientY - r.top) / r.height) * H,
+  };
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  app.audio.start();
+  app.audio.resume();
+  const p = toLocal(e);
+  if (app.screen === 'title') {
+    app.screen = 'select';
+    app.audio.ui(true);
+    resetDemo();
+    return;
+  }
+  if (app.screen === 'select') {
+    // click a card
+    const cw = 330, gap = 26;
+    const total = cw * 3 + gap * 2;
+    const x0 = (W - total) / 2;
+    const idx = clamp(Math.floor((p.x - x0) / (cw + gap)), 0, 2);
+    if (p.y > 226 && p.y < 226 + 292) {
+      if (idx === app.levelIndex) startRun(idx);
+      else { app.levelIndex = idx; app.level = LEVELS[idx]; resetDemo(); app.audio.ui(true); }
+      return;
+    }
+    return;
+  }
+  if (app.screen === 'play') {
+    pointer.active = true;
+    pointer.id = e.pointerId;
+    pointer.ox = p.x;
+    pointer.oy = p.y;
+    pointer.x = p.x;
+    pointer.y = p.y;
+    canvas.setPointerCapture?.(e.pointerId);
+  }
+  if (app.screen === 'pause') {
+    app.screen = 'play';
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (!pointer.active || e.pointerId !== pointer.id) return;
+  const p = toLocal(e);
+  pointer.x = p.x;
+  pointer.y = p.y;
+});
+
+function endPointer(e) {
+  if (e.pointerId === pointer.id) {
+    pointer.active = false;
+    pointer.id = null;
+  }
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+
+function readInput() {
+  const k = keys;
+  let x = 0, y = 0;
+  if (k.has('arrowleft') || k.has('a') || k.has('q')) x -= 1;
+  if (k.has('arrowright') || k.has('d')) x += 1;
+  if (k.has('arrowup') || k.has('w') || k.has('z')) y += 1;
+  if (k.has('arrowdown') || k.has('s')) y -= 1;
+  if (pointer.active) {
+    x += clamp((pointer.x - pointer.ox) / 150, -1, 1);
+    y += clamp(-(pointer.y - pointer.oy) / 150, -1, 1);
+  }
+  x = clamp(x, -1, 1);
+  y = clamp(y, -1, 1);
+  let boost = k.has('shift') || k.has(' ') || keys.has('space');
+  let brake = k.has('control') || k.has('x');
+
+  // Gamepad: left stick steers, A/RT boosts, B/LT brakes.
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const gp of pads) {
+    if (!gp) continue;
+    const gx = gp.axes[0] || 0, gy = gp.axes[1] || 0;
+    if (Math.abs(gx) > 0.14) x += gx;
+    if (Math.abs(gy) > 0.14) y -= gy;
+    if ((gp.buttons[7] && gp.buttons[7].value > 0.3) || (gp.buttons[0] && gp.buttons[0].pressed)) boost = true;
+    if ((gp.buttons[6] && gp.buttons[6].value > 0.3) || (gp.buttons[1] && gp.buttons[1].pressed)) brake = true;
+    break;
+  }
+  x = clamp(x, -1, 1);
+  y = clamp(y, -1, 1);
+  return { x, y, boost, brake };
+}
+
+function toggleFullscreen() {
+  const el = document.documentElement;
+  if (!document.fullscreenElement) el.requestFullscreen?.().catch(() => {});
+  else document.exitFullscreen?.().catch(() => {});
+}
+
+// --- demo flight behind the menus ------------------------------------------------
+function resetDemo() {
+  app.demoField = ensureField(createField(app.level), app.level, 1200);
+  app.demoState = createState(app.level, app.demoField);
+  app.demoT = 0;
+}
+
+function updateDemo(dt) {
+  if (!app.demoState) resetDemo();
+  const s = app.demoState;
+  ensureField(app.demoField, app.level, s.dist + 1400);
+  const res = step(s, autopilot(s, app.demoField), dt, app.level, app.demoField);
+  app.demoState = res.state;
+  if (app.demoState.dist > 5000) resetDemo();
+  app.state = app.demoState;
+  app.field = app.demoField;
+  syncCamera(dt, false);
+}
+
+// --- update ----------------------------------------------------------------------
+function update(dt) {
+  app.time += dt;
+  if (app.frozen) return;
+
+  if (app.screen === 'title' || app.screen === 'select') {
+    updateDemo(dt);
+    app.audio.setIdle();
+    return;
+  }
+
+  if (app.screen === 'pause') return;
+
+  if (app.screen === 'results') {
+    return;
+  }
+
+  // play
+  input = readInput();
+  const s = app.state;
+  const field = app.field;
+  ensureField(field, app.level, s.dist + 1500);
+  if (app.contrails.length === 0) app.contrails = [];
+
+  const steps = Math.min(5, Math.max(1, Math.round(dt / FIXED)));
+  const sub = dt / steps;
+  let acc = 0;
+  let cur = s;
+  const events = [];
+  for (let i = 0; i < steps; i += 1) {
+    const res = step(cur, input, sub, app.level, field);
+    cur = res.state;
+    events.push(...res.events);
+    acc += sub;
+    if (cur.over) break;
+  }
+  app.state = cur;
+  handleEvents(events);
+  pruneField(field, cur.dist);
+  syncCamera(dt);
+
+  // contrails
+  const planePos = planeScreen(cur);
+  if (Math.random() < 0.55) {
+    app.contrails.push({
+      x: planePos.x + (Math.random() - 0.5) * 40,
+      y: planePos.y + 30,
+      vx: (Math.random() - 0.5) * 18,
+      vy: 40 + Math.random() * 30,
+      r: 10 + Math.random() * 10,
+      life: 1.5,
+      max: 1.5,
+    });
+  }
+  for (const c of app.contrails) {
+    c.life -= dt; c.y += c.vy * dt; c.x += c.vx * dt; c.r += dt * 46;
+  }
+  app.contrails = app.contrails.filter((c) => c.life > 0);
+  app.popups.update(dt);
+  app.bursts.update(dt);
+
+  app.audio.setFlight(cur.speed / cur.cruise, cur.boosting);
+
+  if (cur.over) {
+    app.endTimer += dt;
+    if (app.endTimer > 1.15) finishRun();
+  }
+}
+
+function planeScreen(s) {
+  const rollPx = s.roll * 46;
+  return {
+    x: W / 2 + rollPx,
+    y: H * 0.705 - s.pitch * 34 + Math.sin(app.time * 2.1) * 1.6,
+    scale: 1.34,
+  };
+}
+
+function handleEvents(events) {
+  const s = app.state;
+  const cam = app.camera;
+  for (const e of events) {
+    if (e.type === 'thread') {
+      const px = W / 2 + (e.ring.ox - s.camX) * 30;
+      const py = H * 0.46 - (e.ring.oy - s.camY) * 26;
+      app.popups.add(`+${e.points}`, px, py, {
+        color: e.gold ? '#ffe89a' : '#eafffb', size: e.gold ? 34 : 26,
+      });
+      if (e.gold) app.popups.add('ANNEAU D\u2019OR', px, py - 34, { color: '#ffd45c', size: 15, weight: 800, life: 1.3 });
+      app.audio.ring(e.gold);
+      if (e.gold && navigator.vibrate) navigator.vibrate(14);
+      s.shake = Math.min(1, s.shake + (e.gold ? 0.35 : 0.14));
+      app.bursts.ring(W / 2, H * 0.47, {
+        color: e.gold ? 'rgba(255,220,120,1)' : 'rgba(190,255,246,1)',
+        r0: 40, r1: e.gold ? 320 : 230, width: e.gold ? 9 : 6, life: 0.5,
+      });
+      app.bursts.sparks(W / 2, H * 0.47, e.gold ? 26 : 14, e.gold ? 'rgba(255,224,140,1)' : 'rgba(200,255,248,1)');
+    } else if (e.type === 'graze') {
+      app.popups.add(`FRÔLÉ +${e.points}`, W / 2 + (e.ring.ox - s.camX) * 30, H * 0.43, {
+        color: '#9ff5e8', size: 17, weight: 700, life: 0.9,
+      });
+      app.audio.graze();
+      app.bursts.sparks(W / 2 + (e.ring.ox - s.camX) * 30, H * 0.45, 8, 'rgba(160,245,232,1)');
+    } else if (e.type === 'miss') {
+      app.popups.add('RATÉ', W / 2 + (e.ring.ox - s.camX) * 26, H * 0.42, {
+        color: '#ff9a8f', size: 20, weight: 800, life: 0.9,
+      });
+    } else if (e.type === 'chainLost') {
+      app.popups.add(`CHAÎNE PERDUE · ${e.combo}`, W / 2, H * 0.34, {
+        color: '#ffb3a6', size: 16, weight: 700, life: 1.2,
+      });
+    } else if (e.type === 'hit') {
+      app.popups.add(`−${Math.round(e.penalty)} s`, W / 2, H * 0.45, {
+        color: '#ff7b6b', size: 32, weight: 900, life: 1.1,
+      });
+      app.audio.hit();
+      if (navigator.vibrate) navigator.vibrate(60);
+      app.bursts.sparks(W / 2, H * 0.56, 22, 'rgba(255,150,110,1)');
+      app.bursts.ring(W / 2, H * 0.56, { color: 'rgba(255,120,90,1)', r0: 20, r1: 260, width: 8, life: 0.45 });
+    }
+  }
+  if (events.some((e) => e.type === 'thread')) app.audio.resume();
+}
+
+function finishRun() {
+  const results = computeResults(app, app.state);
+  const key = app.level.id;
+  const prev = app.bests[key] || 0;
+  results.record = results.score > prev;
+  if (results.record) {
+    app.bests[key] = results.score;
+    saveBests();
+  }
+  app.results = results;
+  app.campaign[app.levelIndex] = results.score;
+  app.campaignScore = app.campaign.reduce((a, b) => a + (b || 0), 0);
+  app.campaignDone = app.campaign.filter((x) => x > 0).length === LEVELS.length;
+  app.screen = 'results';
+  app.audio.fanfare();
+}
+
+function nextLevel() {
+  if (app.levelIndex < LEVELS.length - 1) {
+    startRun(app.levelIndex + 1);
+  } else {
+    app.campaign = [];
+    app.campaignScore = 0;
+    app.campaignDone = false;
+    startRun(0);
+  }
+}
+
+// --- render ----------------------------------------------------------------------
+function render() {
+  const cam = app.camera;
+  const level = app.level;
+  const s = app.state;
+  ctx.save();
+  ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+
+  ctx.fillStyle = '#05070d';
+  ctx.fillRect(0, 0, W, H);
+
+  if (!s || !app.field) {
+    ctx.restore();
+    return;
+  }
+
+  app.bloom.begin();
+  const nextRing = nearestRing(app.field, s.dist, 320);
+  const view = { ...s, nextRingId: nextRing ? nextRing.id : -1 };
+
+  // Bank the world with the aircraft: the horizon tilts into turns, the jet and the
+  // HUD stay level. Overscan 1.16 covers the corners the rotation uncovers.
+  const bank = -cam.roll * 0.13;
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  ctx.rotate(bank);
+  ctx.scale(1.16, 1.16);
+  ctx.translate(-W / 2, -H / 2);
+  drawWorld(ctx, cam, level, app.field, view, app.time, app.bloom.ctx);
+  if (app.screen !== 'title' && app.screen !== 'select') drawContrails(ctx, app.contrails);
+  app.bloom.composite(ctx, 0.5);
+  ctx.restore();
+
+  if (app.screen !== 'title' && app.screen !== 'select') {
+    const p = planeScreen(s);
+    drawPlane(ctx, {
+      x: p.x, y: p.y, scale: p.scale, roll: s.roll, pitch: s.pitch,
+      speed: s.speed, cruise: s.cruise, boosting: s.boosting,
+      time: app.time, accent: level.ring.light, level, bloom: app.bloom.ctx,
+      damage: s.hits > 0 ? Math.min(1, s.hits * 0.3) : 0,
+    });
+  }
+
+  // speed streaks and atmosphere
+  const speedFactor = clamp((s.speed / s.cruise - 0.55) * 1.15, 0, 1);
+  app.post.drawStreaks(ctx, cam, speedFactor * (level.speedSense || 1));
+  app.post.drawVignette(ctx, W, H, 1);
+  app.post.drawGrain(ctx, W, H, app.quality === 'low' ? 0 : 0.032);
+  if (s.hitFlash > 0.01) app.post.drawHit(ctx, W, H, s.hitFlash);
+  if (s.flash > 0.01) app.post.drawFlash(ctx, W, H, s.flash * 0.5, level.ring.spark);
+
+  app.popups.draw(ctx);
+  app.bursts.draw(ctx);
+
+  if (app.screen === 'play' || app.screen === 'pause') {
+    drawHud(ctx, { state: s, level, cam, time: app.time });
+  }
+
+  if (app.screen === 'title') drawTitle(ctx, cam, app);
+  else if (app.screen === 'select') drawSelect(ctx, cam, app);
+  else if (app.screen === 'pause') drawPause(ctx, cam, app);
+  else if (app.screen === 'results' && app.results) drawResults(ctx, cam, app);
+
+  if (app.fade > 0.001) {
+    ctx.fillStyle = `rgba(3,6,12,${clamp(app.fade, 0, 1)})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  ctx.restore();
+}
+
+// --- loop ------------------------------------------------------------------------
+let last = 0;
+function frame(now) {
+  if (!last) last = now;
+  let dt = (now - last) / 1000;
+  last = now;
+  dt = Math.min(dt, 0.05);
+
+  if (app.fade > 0) app.fade = Math.max(0, app.fade - dt * 1.6);
+
+  // adaptive quality: if the machine struggles, drop the expensive passes
+  if (!app.frozen) {
+    app.stats.frames += 1;
+    if (dt > 0.0234) app.stats.slow += 1;
+    if (app.stats.frames > 90) {
+      if (app.stats.slow > app.stats.frames * 0.55 && app.quality === 'high') {
+        app.quality = 'low';
+        app.post.setQuality('low');
+        resize();
+      }
+      app.stats.frames = 0;
+      app.stats.slow = 0;
+    }
+  }
+
+  update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+
+// --- boot ------------------------------------------------------------------------
+function setupShots() {
+  const params = new URLSearchParams(location.search);
+  const shot = params.get('shot');
+  if (!shot) return false;
+  app.frozen = true;
+  app.fade = 0;
+  app.time = 11.4;
+  const lvl = Number(params.get('level') || 0);
+  if (shot === 'title') {
+    resetDemo();
+    simulate(app.demoState, app.demoField, 18);
+    app.state = app.demoState;
+    app.field = app.demoField;
+    app.screen = 'title';
+    app.camera = makeCamera();
+    syncCamera(1, true);
+  } else if (shot === 'select') {
+    resetDemo();
+    simulate(app.demoState, app.demoField, 18);
+    app.state = app.demoState;
+    app.field = app.demoField;
+    app.screen = 'select';
+    app.camera = makeCamera();
+    syncCamera(1, true);
+  } else if (shot === 'play') {
+    startRun(clamp(lvl, 0, 2), { simulateSeconds: 26, silent: true });
+    app.camera = makeCamera();
+    syncCamera(1, true);
+  } else if (shot === 'bank') {
+    startRun(clamp(lvl, 0, 2), { simulateSeconds: 26, silent: true });
+    app.state.roll = -0.58;
+    app.camera = makeCamera();
+    syncCamera(1, true);
+    app.camera.roll = -0.58;
+    app.camera.focal = FOCAL * 0.94;
+  } else if (shot === 'ring') {
+    startRun(clamp(lvl, 0, 2), { silent: true });
+    simulate(app.state, app.field, 24);
+    simulate(app.state, app.field, 90, (st) => {
+      const r = nearestRing(app.field, st.dist, 60);
+      return !!r && (r.z - st.dist) < 10.5 && (r.z - st.dist) > 8.2 && Math.abs(r.ox - st.camX) < 0.7;
+    });
+    app.camera = makeCamera();
+    syncCamera(1, true);
+  } else if (shot === 'end') {
+    startRun(clamp(lvl, 0, 2), { silent: true });
+    simulate(app.state, app.field, 140);
+    app.state.over = true;
+    app.results = computeResults(app, app.state);
+    app.results.record = true;
+    app.screen = 'results';
+    app.camera = makeCamera();
+    syncCamera(1, true);
+  } else {
+    return false;
+  }
+  app.fade = 0;
+  return true;
+}
+
+function boot() {
+  const saved = loadSettings();
+  app.muted = !!saved.muted;
+  app.audio.setMuted(app.muted);
+  resize();
+  app.fade = 0;
+  app.post.setQuality('high');
+  app.level = LEVELS[app.levelIndex];
+  resetDemo();
+  if (!setupShots()) {
+    app.screen = 'title';
+    app.time = 0;
+  }
+  requestAnimationFrame(frame);
+}
+
+boot();
+
+// Test hook: lets an automated check read the live state without touching gameplay.
+window.__alizes = app;
+
+};
+__require("main.js");
+})();
+</script>
+</body>
+</html>
