@@ -1,0 +1,34 @@
+# Godot generated
+.godot/
+*.uid
+
+# Keystore (never commit)
+*.keystore
+
+# Export binaries
+*.x86_64
+*.exe
+*.pck
+*.apk
+*.apk.idsig
+*.aab
+Web/
+
+# Android build directory (Godot-generated)
+android/
+
+# Godot import metadata in docs
+docs/*.import
+
+
+# Project documents (local only)
+01_requirements.md
+02_design.md
+03_plan.md
+CLAUDE.md
+
+# IDE
+.idea/
+
+# Demo videos are hosted via GitHub user-attachments, not in git
+docs/*.mp4

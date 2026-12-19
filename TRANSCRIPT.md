@@ -52,3 +52,11 @@ recognisable landmark terrain, deterministic seed, offline file://.
 - Idées adaptées : précision (Valley Flight) → `precisionBonus` ; 3 points de vue → touche V + cockpit ;
   « Mega City maps » (Khymera) → niveau 4 `city` avec skyline et tours en slot de 15 unités.
 - Tests 24/24, captures Mega City, `game.html` reconstruit, par recalibrés, `docs/FUSION.md` rédigé.
+
+## v6.0 — fusion littérale (HANGAR)
+- « vraiment mettre tout les code ensemble » : les 3 projets web de l'archive (skytail, drone-range,
+  webgl-flight-simulator) sont compilés tels quels (npm ci + vite / esbuild, three.js inclus) puis
+  embarqués dans game.html derrière un HANGAR (hangar.js, JSON inerte #hangar-data, iframe Blob URL).
+- Mesures : game.html 13 681 221 o ; boot 2,12–2,30 s avec hangar vs 0,40–0,47 s sans ; tests 24/24.
+- Sources des 6 projets copiées dans depot-temporaire/ ; README de provenance et licences (AGPL pour
+  game.html combiné à cause de drone-range).

@@ -1,0 +1,257 @@
+#pragma once
+
+#include "kke/Module.h"
+#include "kke/Buffer.h"
+#include "kke/JigglePhysics.h"
+#include "kke/Mesh.h"
+#include "kke/ModelAsset.h"
+#include "kke/Pipeline.h"
+#include "kke/Renderer.h"
+#include "kke/Texture.h"
+
+#include <glm/glm.hpp>
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace kke {
+
+// Loads FBX/OBJ models (kke::loadModel — e.g. Synty packs) and draws any
+// number of placed instances of them, lit, textured and shadow-casting,
+// with the same PBR shader as the rest of the engine.
+//
+// Skinned models (characters) are skinned on the CPU every frame from
+// each instance's pose — either an animation clip, a pose you edit bone
+// by bone (setBoneLocal), or world-space bone transforms supplied by
+// something else entirely (setBoneWorldOverride — how a ragdoll drives
+// a character). CPU skinning keeps this simple and needs no new shader
+// or vertex format; a Synty character is ~2k triangles, which costs a
+// fraction of a millisecond. GPU skinning is the upgrade path for crowds
+// (see ROADMAP.md).
+//
+// Usage:
+//   auto& models = app.addModule<kke::ModelModule>();   // before init
+//   ModelId tree = models.load("assets/synty/.../SM_Tree.fbx");
+//   models.spawn(tree, glm::translate(glm::mat4(1), {3, 0, 0}));
+class SkinWorkers;
+
+class ModelModule : public Module {
+public:
+    using ModelId = uint32_t;     // 0 = invalid
+    using InstanceId = uint32_t;  // 0 = invalid
+    ModelModule();
+    ~ModelModule() override;
+
+    const char* name() const override { return "Models"; }
+    void init(Application& app) override;
+    void update(const UpdateContext& ctx) override;
+    void render(const RenderContext& ctx) override;
+    void renderShadow(const ShadowRenderContext& ctx) override;
+    void shutdown() override;
+
+    // Loads (or returns the cached) model. Only valid after init(). On
+    // failure logs the reason and returns 0 — a missing prop shouldn't
+    // take the whole game down.
+    ModelId load(const std::string& path, const ModelLoadOptions& options = {});
+    // Registers model data made or edited in code (e.g. a character given
+    // soft-tissue bones by kke::addJiggleBone) under `key`, as if loaded
+    // from a file of that name. Same key again returns the first one.
+    // transient: a short-lived model (thumbnails load thousands): no
+    // "loaded" log line, and its buffers are written directly instead of
+    // uploaded with a wait for the GPU (see Mesh::Memory).
+    ModelId add(ModelData data, const std::string& key, bool transient = false);
+    const ModelData* model(ModelId id) const;
+    // Frees a model nothing uses any more (its GPU buffers once the frames
+    // in flight are done with them). False, and nothing freed, while an
+    // instance still draws it.
+    bool unload(ModelId model);
+    // Draws a model once, outside the world, into whatever pass is open
+    // (one compatible with the main pass): for thumbnails and previews.
+    // Skinned parts draw in their bind pose. The three sets are the lit
+    // pipeline's sets 0-2 (camera and lights, shadow map, default texture).
+    void drawStandalone(VkCommandBuffer cmd, ModelId model, const glm::mat4& transform, VkDescriptorSet lighting, VkDescriptorSet shadowMap,
+                        VkDescriptorSet defaultTexture);
+
+    InstanceId spawn(ModelId model, const glm::mat4& transform = glm::mat4(1.0f));
+    void remove(InstanceId instance);
+    void setTransform(InstanceId instance, const glm::mat4& transform);
+    glm::mat4 transform(InstanceId instance) const;
+    // The model an instance draws (0 for an unknown instance).
+    ModelId instanceModel(InstanceId instance) const;
+    void setVisible(InstanceId instance, bool visible);
+    // Multiplies the material color (e.g. to tell identical dummies apart).
+    void setTint(InstanceId instance, const glm::vec3& tint);
+    // Draw this instance with another image in place of its materials'
+    // albedo textures — Synty packs ship recoloured variants of one atlas
+    // (PolygonPrototype_Texture_01..10) that share the same UVs. Only
+    // materials that had a texture are affected. "" = back to the model's own.
+    void setTextureOverride(InstanceId instance, const std::string& texturePath);
+    std::string textureOverride(InstanceId instance) const;
+    // A world-space triplanar overlay multiplied onto every instance (the
+    // look of Synty's Prototype grid shader, using its *_Grid_* images):
+    // one image tile covers `tileSizeMetres`. "" turns it off.
+    void setWorldOverlay(const std::string& texturePath, float tileSizeMetres = 2.0f, float strength = 1.0f);
+    void setOverlayEnabled(InstanceId instance, bool enabled);
+
+    // ---- skinned instances
+    // Plays one of the model's clips (ModelData::animations); -1 stops and
+    // returns to the rest pose.
+    void playAnimation(InstanceId instance, int clip, bool loop = true, float speed = 1.0f);
+    // Local (parent-relative) transform of every bone, starting at the rest
+    // pose. Edit and the next frame is skinned from it. Ignored while an
+    // animation is playing or a world override is set.
+    std::vector<glm::mat4>* boneLocals(InstanceId instance);
+    // Model-space transform of each bone, for effects or a ragdoll to read.
+    std::vector<glm::mat4> boneWorld(InstanceId instance) const;
+    // Drive the skeleton from outside (e.g. physics) with model-space bone
+    // transforms; empty vector clears the override. The clip keeps
+    // advancing boneLocals() underneath, so a blend from the override back
+    // to the animation (a ragdoll standing up) sees it play.
+    void setBoneWorldOverride(InstanceId instance, std::vector<glm::mat4> world);
+    // A procedural layer on top of the clip (kke/ProceduralAnim.h: look-at,
+    // foot placement, ...): called in update() with the pose the clip (or
+    // boneLocals) gives, as model-space bone transforms, and the frame's dt;
+    // what it leaves there is what's skinned and what boneWorld() returns.
+    // Not called while a world override is set. nullptr removes it.
+    using PoseModifier = std::function<void(std::vector<glm::mat4>& modelSpaceBones, float dt)>;
+    void setPoseModifier(InstanceId instance, PoseModifier modifier);
+    // Jiggle on the skin itself (kke::JiggleSkin::offsets()): displaces
+    // skinned vertices near each zone after skinning. Empty clears.
+    void setSkinJiggle(InstanceId instance, std::vector<SkinJiggleOffset> zones);
+
+    // Draw a (non-skinned) instance from caller-supplied world-space
+    // vertices instead of mesh + transform: one position/normal vector per
+    // mesh part, in ModelData::meshes[i].vertices order. This is how a
+    // physics-simulated prop is drawn (PhysicsModule::deformEmbedded moves
+    // the vertices; UVs, materials and textures stay the model's own).
+    // Uploaded once per frame in flight after each call; empty clears.
+    // modelSpace: the vertices are in the model's own space instead, and
+    // the instance's transform still places it (a dented car body that
+    // keeps driving: upload only when a dent changes it, not every frame).
+    void setDeformedVertices(InstanceId instance, const std::vector<std::vector<glm::vec3>>& positions,
+                             const std::vector<std::vector<glm::vec3>>& normals, bool modelSpace = false);
+    bool isDeformed(InstanceId instance) const;
+    // Replace the geometry a deformed instance draws with, per mesh part
+    // (e.g. a finer, unshared triangle soup for a breakable prop — see
+    // kke::TriangleSoup). Materials stay the part's own; UVs come from
+    // `vertices`. Afterwards setDeformedVertices() takes one position per
+    // vertex given here. Clearing the deformation clears this too.
+    void setDeformedTopology(InstanceId instance, const std::vector<std::vector<ModelVertex>>& vertices);
+
+    // Draws every skinned instance's skeleton on top (depth test off).
+    void setShowBones(bool show) { m_showBones = show; }
+    bool showBones() const { return m_showBones; }
+    void setShowMeshes(bool show) { m_showMeshes = show; }
+
+    size_t instanceCount() const { return m_instances.size(); }
+    size_t drawCallsLastFrame() const { return m_drawCalls; }
+    // Instances skipped last frame because they were outside the camera
+    // frustum (see render()).
+    size_t culledLastFrame() const { return m_culled; }
+    // Instances drawn through instancing last frame (N copies of one
+    // model = one draw per mesh part), and toggling it (A/B comparisons).
+    size_t instancedLastFrame() const { return m_instancedCount; }
+    void setInstancingEnabled(bool on) { m_instancing = on; }
+    bool instancingEnabled() const { return m_instancing; }
+
+private:
+    struct GpuMaterial { glm::vec3 color; float metallic, roughness; VkDescriptorSet textureSet = VK_NULL_HANDLE; };
+    struct GpuMesh { std::unique_ptr<Mesh> mesh; uint32_t material = 0; bool skinned = false; uint32_t meshIndex = 0; };
+    struct LoadedModel {
+        ModelData data;
+        std::vector<GpuMesh> meshes;
+        std::vector<GpuMaterial> materials;
+    };
+    struct SkinnedBuffers {
+        std::unique_ptr<Buffer> vertices[Renderer::kMaxFramesInFlight];
+        std::unique_ptr<Buffer> indices;
+        std::vector<Vertex> cpu;
+        uint32_t indexCount = 0;
+    };
+    struct Instance {
+        ModelId model = 0;
+        glm::mat4 transform{1.0f};
+        glm::vec3 tint{1.0f};
+        bool visible = true;
+        bool overlay = true;
+        VkDescriptorSet textureOverride = VK_NULL_HANDLE;
+        std::string textureOverridePath;
+        // skinned only
+        std::vector<glm::mat4> locals;
+        std::vector<glm::mat4> worldOverride;
+        PoseModifier modifier;
+        std::vector<glm::mat4> modified;   // the modifier's result this frame
+        std::vector<SkinJiggleOffset> skinJiggle;
+        std::vector<SkinnedBuffers> skinned; // one per skinned mesh of the model
+        std::vector<SkinnedBuffers> deformed; // one per mesh part while setDeformedVertices is active
+        bool deformedInModelSpace = false;    // setDeformedVertices(..., modelSpace): drawn with `transform`
+        uint64_t deformVersion = 0;
+        uint64_t deformUploaded[Renderer::kMaxFramesInFlight] = {};
+        int clip = -1;
+        float clipTime = 0.0f, clipSpeed = 1.0f;
+        bool clipLoop = true;
+        uint64_t skinnedFrame = ~0ull;
+        uint64_t batchedFrame = ~0ull; // drawn instanced in this view this frame (see render())
+    };
+    // Per-instance data for the instanced pipelines (binding 1).
+    struct InstanceGpu { glm::mat4 model; glm::vec4 tint; };
+    // A run of instances sharing model + texture + overlay: one draw per
+    // mesh part. Built each frame after culling.
+    struct Batch { ModelId model; VkDescriptorSet textureOverride; bool overlay; uint32_t first, count; };
+    // eye set (camera passes): instances in each batch and the batches
+    // themselves come out nearest first (kke/DrawOrder.h).
+    void buildBatches(const struct Frustum& f, std::vector<Batch>& out, std::vector<InstanceGpu>& data, bool markDrawn,
+                      const glm::vec3* eye = nullptr);
+    void uploadInstances(int pass, uint32_t frameIndex, const std::vector<InstanceGpu>& data);
+    std::vector<Instance*> m_singles; // render(): this view's non-instanced draws, reused
+
+    VkDescriptorSet textureSetFor(const std::string& path);
+    void skinInstance(Instance& inst, uint32_t frameIndex);
+    // Skins every visible skinned instance not yet skinned this frame, on
+    // the worker threads (a crowd of characters is the CPU's biggest job
+    // here until skinning moves to the GPU); the draw loops then find them
+    // done.
+    void skinVisible(const struct Frustum& f, uint32_t frameIndex);
+    void uploadDeformed(Instance& inst, uint32_t frameIndex);
+    std::vector<glm::mat4> currentBoneWorld(const Instance& inst) const;
+    void advanceClips(const UpdateContext& ctx);
+    // False only when the instance certainly can't be seen through `f`.
+    bool mightBeVisible(const Instance& inst, const struct Frustum& f) const;
+
+    Application* m_app = nullptr;
+    std::unique_ptr<Pipeline> m_pipeline, m_shadowPipeline, m_bonePipeline;
+    std::unique_ptr<Mesh> m_boneMesh;
+    VkDevice m_device = VK_NULL_HANDLE;
+
+    std::unordered_map<std::string, ModelId> m_modelByPath;
+    std::unordered_map<ModelId, std::unique_ptr<LoadedModel>> m_models;
+    std::unordered_map<InstanceId, Instance> m_instances;
+    ModelId m_nextModel = 1;
+    InstanceId m_nextInstance = 1;
+    bool m_showBones = false, m_showMeshes = true;
+    VkDescriptorSet m_overlaySet = VK_NULL_HANDLE;
+    float m_overlayTile = 0.0f, m_overlayStrength = 1.0f;
+    uint64_t m_frame = 0;
+    size_t m_drawCalls = 0;
+    size_t m_culled = 0;
+    size_t m_instancedCount = 0;
+    bool m_instancing = true;
+    std::unique_ptr<Pipeline> m_instancedPipeline, m_instancedShadowPipeline;
+    // [pass: 0 shadow, 1 main][frame in flight]
+    // Instance lists: [0] the shadow pass, [1 + view] each split-screen
+    // view (each culls against its own camera).
+    // One instance buffer per pass and frame in flight: the views' passes
+    // (0 .. kMaxViews-1), then their shadow passes (kMaxViews + view).
+    std::unique_ptr<Buffer> m_instanceBuffers[2 * kMaxViews][Renderer::kMaxFramesInFlight];
+    size_t m_instanceCapacity[2 * kMaxViews][Renderer::kMaxFramesInFlight] = {};
+    uint64_t m_viewPass = 0; // m_frame and the view: which draw batchedFrame means
+    std::vector<Batch> m_batches;
+    std::vector<InstanceGpu> m_instanceData;
+    std::unique_ptr<SkinWorkers> m_skinWorkers;
+    std::vector<Instance*> m_toSkin;
+};
+
+} // namespace kke

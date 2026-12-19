@@ -1,0 +1,69 @@
+#pragma once
+
+#include "kke/Buffer.h"
+
+#include <volk.h>
+#include <glm/glm.hpp>
+#include <cstdint>
+#include <memory>
+
+namespace kke {
+
+class VulkanDevice;
+struct SkyEnvironment;
+struct Lighting; // defined in Application.h — forward-declared here since
+                  // update()'s signature is all this file actually needs
+
+// Owns the real GPU-side uniform buffer + descriptor set (set 0,
+// binding 0) that feeds Application::lighting()'s CPU-side data into
+// every lit shader. One instance, owned by Application, shared by
+// every module that draws lit geometry — see cube.vert/frag for the
+// exact GLSL-side layout this mirrors byte-for-byte (all vec4-based
+// fields deliberately, to sidestep std140's vec3-padding rules rather
+// than fight them).
+class LightingBuffer {
+public:
+    explicit LightingBuffer(VulkanDevice& device);
+    ~LightingBuffer();
+
+    LightingBuffer(const LightingBuffer&) = delete;
+    LightingBuffer& operator=(const LightingBuffer&) = delete;
+
+    // Uploads the current Lighting state to the GPU — call once per
+    // frame, before any lit draw calls, not per-object: every module
+    // that draws lit geometry shares this same one buffer and
+    // descriptor set. cameraPos is threaded through here rather than
+    // via push constants (already at 128 bytes with mvp+model, the
+    // guaranteed-minimum limit on some hardware) — not perfectly
+    // semantically "lighting" data, but a pragmatic, documented choice
+    // given the real constraint, not an accident.
+    // `sky` is the resolved sky (kke::SkyResolver); without one, the sky
+    // is off and ambient is Lighting::ambientColor, flat.
+    // `shadowTile` is the part of the shadow map lightViewProj was drawn
+    // into (ShadowMap::tileRect: one tile per view in split screen).
+    void update(const Lighting& lighting, const glm::vec3& cameraPos, const glm::mat4& lightViewProj, const glm::mat4& viewProj,
+                const SkyEnvironment* sky = nullptr, const glm::vec4& shadowTile = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
+
+    // Picks the frame-in-flight slot that update() writes and
+    // descriptorSet() returns. Each slot has its own buffer: the GPU may
+    // still be drawing the previous frame with its camera and shadow
+    // matrices while this frame writes new ones (a phone's GPU runs a
+    // frame behind; sharing one buffer showed as dark shadow patches
+    // whenever the camera moved fast). Call it after the frame's fence
+    // wait (Renderer::beginFrame). Standalone users can leave it at 0.
+    static constexpr uint32_t kSlotCount = 2; // Renderer::kMaxFramesInFlight (checked in LightingBuffer.cpp)
+    void setFrame(uint32_t frame) { m_slot = frame % kSlotCount; }
+
+    VkDescriptorSetLayout descriptorSetLayout() const { return m_setLayout; }
+    VkDescriptorSet descriptorSet() const { return m_descriptorSets[m_slot]; }
+
+private:
+    VulkanDevice& m_device;
+    VkDescriptorSetLayout m_setLayout = VK_NULL_HANDLE;
+    VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
+    VkDescriptorSet m_descriptorSets[kSlotCount] = {};
+    std::unique_ptr<Buffer> m_buffers[kSlotCount];
+    uint32_t m_slot = 0;
+};
+
+} // namespace kke

@@ -10,6 +10,7 @@ import { drawHud } from './gfx/hud.js';
 import { drawTitle, drawSelect, drawPause, drawResults, computeResults, selectLayout } from './ui/screens.js';
 import { AudioEngine } from './audio.js';
 import { Q, setTier } from './gfx/quality.js';
+import { setupHangar, isHangarOpen } from './hangar.js';
 
 const W = 1280;
 const H = 720;
@@ -197,6 +198,7 @@ let boostLatch = false;
 
 function keyDown(e) {
   const k = e.key;
+  if (isHangarOpen()) return;
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Enter'].includes(k)) e.preventDefault();
   keys.add(k.toLowerCase());
   app.audio.start();
@@ -796,3 +798,6 @@ boot();
 
 // Test hook: lets an automated check read the live state without touching gameplay.
 window.__alizes = app;
+
+// HANGAR (v6.0): only active in the single-file game.html where tools/build-hangar.mjs injected window.__HANGAR__.
+setupHangar(app);

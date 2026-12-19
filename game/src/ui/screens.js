@@ -3,6 +3,7 @@
 import { clamp, rgba, TAU } from '../core/mathx.js';
 import { label, measure, roundRect } from '../gfx/draw.js';
 import { LEVELS } from '../core/levels.js';
+import { hasHangar } from '../hangar.js';
 import { parFor, rankFor, runBonus } from '../core/scoring.js';
 import { Q } from '../gfx/quality.js';
 
@@ -140,6 +141,7 @@ export function drawTitle(ctx, cam, app) {
   hx += keyCap(ctx, hx, h - 58, 'M', 'son') + 22;
   hx += keyCap(ctx, hx, h - 58, 'F', 'plein écran') + 22;
   hx += keyCap(ctx, hx, h - 58, 'V', 'caméra') + 22;
+  if (hasHangar()) hx += keyCap(ctx, hx, h - 58, 'H', 'hangar') + 22;
 
   label(ctx, 'v5.0 · 100 % hors-ligne · souris, clavier ou tactile', x, h - 24, {
     size: 11, weight: 500, color: 'rgba(255,255,255,0.3)',

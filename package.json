@@ -1,0 +1,13 @@
+{
+  "name": "alizes-canyon-rings-entry",
+  "version": "6.0.0",
+  "private": true,
+  "description": "ALIZÉS — Canyon of Rings : jeu de vol arcade hors-ligne (v6.0 : fusion avec depot-temporaire, hangar de 3 jeux embarqués)",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "build": "node tools/build-hangar.mjs",
+    "build:alizes": "node tools/build-single.mjs",
+    "serve": "node serve.ts"
+  }
+}

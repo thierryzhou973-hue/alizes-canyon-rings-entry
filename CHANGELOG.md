@@ -1,5 +1,33 @@
 # ALIZÉS — changelog
 
+## v6.0 — 2026-12-20 · la vraie fusion : le code compilé de 3 jeux dans `game.html` (HANGAR)
+
+« quand je dis fusionne c'est vraiment mettre tout le code ensemble ». La v5.0 ne reprenait que
+des idées ; la v6.0 embarque le code réel des projets navigables de `depot-temporaire`.
+
+- **HANGAR** (`game/src/hangar.js`, 14ᵉ module) : bouton `⌂ HANGAR · 3 JEUX` + touche **H** sur
+  titre/sélection, **Échap** ferme ; cartes → iframe plein écran (Blob URL) + bouton `◀ ALIZÉS`.
+- **3 jeux réels embarqués** (code tiers inchangé, compilé tel quel, three.js inclus) :
+  Skytail (10 749 645 o, three 0.185 + troika, assets en data URIs) · Drone Range (2 210 421 o,
+  React + three, build:single) · Flight Simulator (490 887 o, esbuild + three 0.160 local).
+  Total 13 450 953 o ; **`game.html` = 13 681 221 o** (v5.0 : 140 570).
+- **Données inertes** : JSON dans `<script type="application/json" id="hangar-data">` (parsé
+  seulement à l'ouverture). Boot mesuré headless logiciel : 2,12–2,30 s avec hangar contre
+  0,40–0,47 s sans.
+- **Iframe = Blob URL, `allow` seulement en http(s)** : mesuré sur `file://`, `srcdoc` ou
+  `allow="gamepad"` bloquent `navigator.getGamepads()` dans la frame (Skytail mourait) ; Blob
+  sans `allow` passe.
+- **Sources des 6 projets copiées** dans `depot-temporaire/` (38 Mo ; écartés : docs/, assets
+  50 Mo de khymera, website/, node_modules, dist). Non embarqués car non navigables :
+  valleyflight (binaire MIPS 1999 sans source), khymera-engine (C++17 Vulkan), vfpv (Godot 4).
+- `tools/build-hangar.mjs` (build single + injection) ; `package.json` (`npm test` =
+  `node --test tests/*.test.mjs` → 24/24 ; sans le chemin, node ramassait les tests des projets).
+- Vérifié `file://` : hangar 3 cartes, Skytail 3D (`60 FPS`, gamepads ok), Drone Range, Flight
+  Simulator (« Start Flying! » → HUD), retour `◀ ALIZÉS`, partie ALIZÉS jouable derrière, zéro
+  `pageerror`. Dossier make.fun : texte 146 318 B / 163 840 ✓, 4 captures ✓.
+- **Licences** : drone-range est AGPL-3.0 → `game.html` combiné sous AGPL-3.0 (source = ce dépôt) ;
+  ALIZÉS seul reste MIT ; skytail et khymera MIT ; valleyflight, vfpv, webgl sans licence déclarée.
+
 ## v5.0 — 2026-12-20 · fusion avec les 6 jeux de vol de `depot-temporaire`
 
 « prend les fichiers dans le dépôt temporaire puis fusionne avec notre jeu ». Archive

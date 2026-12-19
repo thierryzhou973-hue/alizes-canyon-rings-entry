@@ -1,10 +1,29 @@
-# ALIZÉS — Canyon of Rings · v5.0
+# ALIZÉS — Canyon of Rings · v6.0
 
 Original static flight game for the make.fun "Make the best flight game" competition — rebuilt from scratch in **v4.0** as a modular, perspective-projected arcade flyer.
 
 Four descents, one flight line: a red canyon at dawn, a white salt mirror at noon, a bioluminescent night descent, and a neon **Mega City** at dusk. Hand-rolled 3D projection on a 2D canvas, no library, no network request, no asset file.
 
 ![ALIZÉS gameplay — the giant ring dead ahead](screenshots/2-play.jpg)
+
+## What v6.0 adds — HANGAR: the actual compiled code of the web games, embedded in `game.html`
+
+v5.0 borrowed ideas; v6.0 puts **the real code in the file**. The three browser-playable projects of `depot-temporaire` are compiled unchanged (three.js included) and stored inside `game.html`; the six projects' sources are copied under [`depot-temporaire/`](depot-temporaire/README.md).
+
+| embedded game | source (unchanged) | build | size |
+|---|---|---|---|
+| **Skytail** | TypeScript · three.js 0.185 + troika-three-text · MIT | `vite build --config vite.single.config.ts` (all assets inlined as data URIs), JS inlined | 10 749 645 B |
+| **Drone Range** | React + three.js · TypeScript · AGPL-3.0 | `npm run build:single` (vite-plugin-singlefile) | 2 210 421 B |
+| **Flight Simulator** | JavaScript · three.js 0.160 | esbuild IIFE minified (local three instead of the unpkg CDN) | 490 887 B |
+
+- **`game.html` is now 13 681 221 bytes** (v5.0: 140 570). ALIZÉS itself is unchanged (149 000 B of script); the modular `game/index.html` contains no third-party code and shows no hangar.
+- **Open it**: title/select screen → button `⌂ HANGAR · 3 JEUX` (bottom right) or key **H**; Esc closes. Each game runs full-screen in a Blob-URL iframe with a `◀ ALIZÉS` button to come back; ALIZÉS stays playable afterwards.
+- **Lazy data**: the 3 HTML files live in `<script type="application/json" id="hangar-data">` (inert text, `<` escaped as `\u003c`), parsed only when the hangar opens.
+- **Measured, headless software Chromium 1280×720, `file://`**: boot to title 2.12–2.30 s with the hangar vs 0.40–0.47 s without. Hangar opens with 3 cards; Skytail renders its 3D title (`60 FPS`, `navigator.getGamepads()` → ok 4), Drone Range loads its 3D drone picker, Flight Simulator shows "How to Play" → "Start Flying!" → HUD. Zero `pageerror`; ALIZÉS title → select → flight still works after closing the hangar.
+- **Why Blob URL and not `srcdoc`**: measured on `file://`, a `srcdoc` iframe (or any iframe carrying `allow="gamepad"`) blocks `navigator.getGamepads()` in Chromium (Skytail died on it); a Blob-URL iframe without `allow` works on `file://`, and `allow="gamepad; fullscreen; autoplay"` is only set over http(s).
+- **Not embeddable (copied, not executed)**: `valleyflight` (1999 ELF MIPS SGI binary, **no source**), `khymera-engine` (C++17 + Vulkan), `vfpv` (Godot 4) — none can run in a web page.
+- **Licences**: embedding Drone Range (AGPL-3.0) makes the combined `game.html` an AGPL-3.0 work (source: this repo); ALIZÉS alone stays MIT, Skytail and khymera are MIT, the other three declare no licence. Details in `docs/FUSION.md` and `depot-temporaire/README.md`.
+- **Rebuild**: `node tools/build-hangar.mjs` (= `build-single.mjs` + JSON injection); `node tools/build-single.mjs` still makes the light ALIZÉS-only file.
 
 ## What v5.0 adds — fusion with the six flight games of `depot-temporaire`
 
@@ -85,10 +104,14 @@ game/
       hud.js          in-flight HUD
     ui/
       screens.js      title, select, pause, results
-tests/                node --test (24 tests, no dependencies)
-docs/FUSION.md        what the v5.0 fusion took from the six depot-temporaire flight games
+    hangar.js         v6.0: HANGAR overlay + Blob-URL iframe for the embedded games (single-file only)
+hangar/               compiled single-file HTML of the 3 embedded games (skytail, drone-range, webgl-flight-simulator)
+depot-temporaire/     full sources of the 6 flight projects copied from the depot-temporaire archive (+ README)
+tests/                node --test tests/*.test.mjs (24 tests, no dependencies)
+docs/FUSION.md        v5.0 ideas + v6.0 literal code merge, licences, measurements
 tools/
-  build-single.mjs    bundles game/src into the standalone ../game.html
+  build-single.mjs    bundles game/src into the standalone ../game.html (ALIZÉS only)
+  build-hangar.mjs    v6.0: build-single + injects hangar/*.html as #hangar-data → ../game.html (13.6 MB)
 game.html             built single-file game (file:// friendly)
 ```
 
@@ -108,7 +131,8 @@ grain and streaks after 90 slow frames; `localStorage` failures are swallowed (p
 ## Testing
 
 ```bash
-node --test          # 24 tests: levels, field determinism, physics, collision, precision bonus, scoring
+npm test             # 24 tests: levels, field determinism, physics, collision, precision bonus, scoring
+# (= node --test tests/*.test.mjs — keep the path: depot-temporaire/ holds other projects' tests)
 ```
 
 Verified in Chromium 1280 × 720 (Playwright, headless): title → select → play, keyboard steering and boost,
@@ -128,13 +152,14 @@ Reference autopilot run per level (deterministic, `node` script):
 
 ```bash
 # the fastest way: double-click game.html (or drag it into a browser) — no server needed
-node tools/build-single.mjs   # rebuild game.html after editing game/src/
+node tools/build-hangar.mjs   # rebuild game.html WITH the hangar (v6.0, 13.6 MB) after editing game/src/
+node tools/build-single.mjs   # rebuild the light ALIZÉS-only game.html (no hangar)
 
 node serve.ts        # http://localhost:8080  for the modular version (ES modules need http://)
 ```
 
 **Arrows / WASD / ZQSD** or **pointer drag**: steer · **Shift / Space**: boost · **Ctrl / X**: brake ·
-**Enter / Space**: confirm · **Esc**: pause · **R**: restart · **V**: camera (chase / long shot / cockpit) · **Q** (menus): back · **M**: mute · **F**: fullscreen.
+**Enter / Space**: confirm · **Esc**: pause · **R**: restart · **V**: camera (chase / long shot / cockpit) · **H**: hangar (game.html only) · **Q** (menus): back · **M**: mute · **F**: fullscreen.
 
 ## Screenshots (`shots.json` → Chromium 1280 × 720, frozen states)
 

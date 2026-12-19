@@ -94,3 +94,69 @@ Mega City est le niveau le plus lourd (tours + façades + fenêtres) ; Canyon ti
 - `game.html` sur `file://` : titre → sélection (3 × →) → Mega City → V (poursuite → plan large → cockpit) →
   pause (ligne V) → reprise → fin → résultats, zéro erreur console ni `pageerror`.
 - Captures : `screenshots/3-ring.jpg` et `4-end.jpg` montrent Mega City.
+
+
+## v6.0 — la fusion littérale : le code compilé dans `game.html`
+
+« quand je dis fusionne c'est vraiment mettre tout le code ensemble ». La v5.0 n'avait repris que des
+idées ; la v6.0 embarque **le code réel des projets navigables** et copie les 6 projets dans le dépôt.
+
+### Ce qui est réellement fusionné (code tiers inchangé, compilé tel quel)
+
+| jeu | source | build | embarqué | taille |
+|---|---|---|---|---|
+| Skytail | `depot-temporaire/skytail` (TypeScript, three.js 0.185 + troika-three-text) | `vite build --config vite.single.config.ts` (assets inlinés en data URIs) puis JS inliné | `hangar/skytail.html` | 10 749 645 o |
+| Drone Range | `depot-temporaire/drone-range` (React + three.js) | `npm run build:single` (vite-plugin-singlefile) | `hangar/drone-range.html` | 2 210 421 o |
+| Flight Simulator | `depot-temporaire/webgl-flight-simulator` (JS, three.js 0.160) | esbuild IIFE minifié (three local au lieu du CDN unpkg) | `hangar/webgl-flight-simulator.html` | 490 887 o |
+
+Total embarqué : 13 450 953 octets (13,05 Mo). **`game.html` v6.0 : 13 681 221 octets** (contre
+140 570 pour la v5.0). Le fichier ALIZÉS seul (modulaire `game/index.html`) reste à 149 000 octets
+de script et ne contient aucun code tiers.
+
+### Comment c'est câblé
+
+- `game/src/hangar.js` (nouveau, 14ᵉ module) : bouton `⌂ HANGAR · 3 JEUX` en bas à droite sur les
+  écrans titre/sélection, touche **H** pour ouvrir, **Échap** pour fermer, cartes → iframe plein
+  écran + bouton `◀ ALIZÉS`.
+- Les 3 HTML compilés sont stockés par `tools/build-hangar.mjs` dans
+  `<script type="application/json" id="hangar-data">…</script>` (JSON inerte, `<` échappé en
+  `\u003c`), **jamais exécuté au démarrage** : `JSON.parse` seulement à l'ouverture du hangar.
+  En version modulaire la balise n'existe pas → aucun bouton, comportement v5.0 inchangé.
+- L'iframe est alimentée par un **Blob URL** (`URL.createObjectURL(new Blob([html], {type:'text/html'}))`),
+  pas `srcdoc`. Mesures : en `file://`, une iframe `srcdoc` + `allow="gamepad"` fait échouer
+  `navigator.getGamepads()` dans la frame (Skytail se tuait au démarrage) ; sans attribut `allow`,
+  ou en Blob URL, ou en `http://`, `getGamepads()` répond. L'attribut `allow="gamepad; fullscreen; autoplay"`
+  n'est donc posé qu'en `http(s)`.
+- Reconstruire : `node tools/build-hangar.mjs` (= `build-single.mjs` + injection du JSON).
+
+### Fusible non navigable (copié, pas exécuté)
+
+| projet | pourquoi ce n'est pas dans `game.html` |
+|---|---|
+| `valleyflight` | binaire ELF 32 bits MIPS (SGI IRIX, 1999), 830 576 octets, **aucun code source** dans l'archive |
+| `khymera-engine` | C++17 + Vulkan (494 `.cpp`, 368 `.h`, 72 Mo) : impossible dans une page web sans réécriture complète |
+| `vfpv` | projet Godot 4 (19 scripts GDScript, 3 scènes `.tscn`) : tourne dans Godot, pas dans un onglet sans un export wasm du moteur |
+
+Leurs sources sont dans `depot-temporaire/` (voir `depot-temporaire/README.md` pour ce qui a été
+écarté : `docs/`, `assets/` 50 Mo de khymera, `website/`).
+
+### Mesures (Chromium headless logiciel, 1280 × 720, `file://`)
+
+| | sans hangar (`build-single`) | avec hangar (v6.0) |
+|---|---|---|
+| démarrage jusqu'à l'écran titre | 0,40–0,47 s | 2,12–2,30 s |
+
+- Hangar ouvert par H : 3 cartes ; chaque jeu se charge dans sa frame, bouton `◀ ALIZÉS` revient au
+  hangar, Échap ferme ; ALIZÉS reste jouable derrière (titre → sélection → vol) ; zéro `pageerror`.
+- Skytail : écran titre 3D + compteur `60 FPS` dans la frame ; `navigator.getGamepads()` → `ok 4`.
+- Flight Simulator : modale « How to Play » → « Start Flying! » → HUD chrono 120 / HP.
+- Drone Range : sélecteur de drones/terrains/missions + aperçu 3D.
+- `npm test` : 24/24 (les tests des projets copiés, notamment AGPL et TypeScript, ne sont pas
+  lancés : `node --test tests/*.test.mjs`).
+- Dossier make.fun : texte 146 318 B / 163 840 ✓ (le hangar n'est pas dans `game/`), 4 captures ✓.
+
+### Licences
+
+L'archive mélange les régimes : skytail MIT, khymera MIT, **drone-range AGPL-3.0**, valleyflight /
+vfpv / webgl-flight-simulator sans licence déclarée. En embarquant drone-range, `game.html` devient
+une œuvre combinée soumise à l'AGPL-3.0 (source disponible dans ce dépôt). Le reste d'ALIZÉS reste MIT.
