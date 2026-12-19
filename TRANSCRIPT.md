@@ -1,0 +1,29 @@
+# ALIZÉS — Canyon of Rings — build transcript
+
+Competition: make.fun "Make the best flight game" (best-flight-game-20261219-1200), free entry, deadline 2026-12-20T12:00Z.
+Account: @thierryzhou973-hue (signed in via GitHub/Google in the browser).
+
+## Concept (external model team debate, planner+coder, bansos/claude-fable-5.2)
+Verdict PASS. Concept: "ALIZÉS — Le Canyon des Anneaux". Low chase view, art-deco delta bolide
+yellow/orange with turquoise canopy in the lower third, a luminous bronze ceremonial ring ahead at
+the vanishing point with distance marker and guidance chevrons, red sandstone canyon, turquoise
+S-river, white salt flats, low sun, rim light. HUD: ALT/SPD/HDG blocks. Translucent instrument
+panel: artificial horizon + heading dial, both lit. Signature palette red–turquoise–gold.
+Screenshot checklist: plane 20–28% width, ring ≥20% width centred, lit MFDs, HUD readable at 25%,
+recognisable landmark terrain, deterministic seed, offline file://.
+
+## Build (Muse Spark)
+- Downloaded the official kit, extracted starter (main.ts, vendor/makefun-game.ts unchanged,
+  LICENSE, serve.ts, shots.json).
+- Wrote game/index.html (single static file, no network, canvas 1280×720): sunset sky, layered
+  ridges, stratified canyon walls, salt flats, turquoise S-river, bronze rings with orbiting
+  lights, distance labels and chevrons, art-deco delta aircraft with lit nav lights and engine
+  glow, HUD ALT/SPD/HDG + score/rings/timer, instrument panel with artificial horizon, compass
+  and NAV MFD. Controls: arrows/WASD/mouse, Shift boost, Ctrl brake. Ring = +1000 and +4 s.
+  Deterministic shot modes ?shot=start|play|end&seed=1.
+- JS syntax checked with node --check. Dossier build verified locally with node main.ts
+  (MAKEFUN_OUTPUT_DIR) — dossier.json generated, no refusals.
+- Screenshots rendered headlessly from the game's own code (Chrome headless shell, 1280×720,
+  converted to JPEG < 256 KiB): screenshots/1-start.jpg, 2-play.jpg, 3-end.jpg.
+  Iterations: fixed ring projection scale, reduced ring size/overlap, moved aircraft up so wings
+  clear the instrument panel, fixed NAV distance label, moved title below the score bar.
