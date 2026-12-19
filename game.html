@@ -242,6 +242,39 @@ const LEVELS = [
     goldChance: 0.12,
     speedSense: 1.25,
   },
+  {
+    id: 'city',
+    number: 4,
+    title: 'Mega City',
+    subtitle: 'Néon sur l\u2019avenue au crépuscule',
+    seed: 4404,
+    timeLimit: 100,
+    cruise: 54,
+    difficulty: 1.65,
+    theme: 'city',       // quartier de tours à la place du canyon (fusion khymera / vfpv)
+    noRiver: true,
+    sky: [
+      [0, '#070b1e'], [0.28, '#191a48'], [0.5, '#48225f'],
+      [0.68, '#9c3760'], [0.84, '#e86f4a'], [1, '#ffc06a'],
+    ],
+    fog: '#7a3a66',
+    haze: '#ff9a6a',
+    sun: { x: 0.72, y: 0.27, r: 0.07, core: '#fff1d0', halo: '#ff8a5c' },
+    rock: ['#121729', '#1a213c', '#232e50', '#2e3c66', '#3b4e80', '#4c6498', '#607fb4'],
+    rockLight: '#a6dcff',
+    rockDark: '#060912',
+    floor: ['#232a3c', '#161c2c', '#090d17'],
+    salt: '#3a4460',
+    saltShade: '#2a3248',
+    river: ['#0a1a33', '#1c3f66', '#55f0ff', '#e8ffff'],
+    ring: { body: '#0b2a4a', lit: '#55f0ff', spark: '#f0ffff', light: '#ff5fa8' },
+    stars: 1.25,
+    aurora: false,
+    goldChance: 0.13,
+    speedSense: 1.35,
+    win: '#ffd58a',      // fenêtres allumées (chaud)
+    win2: '#7fe8ff',     // néons froids
+  },
 ];
 
 function levelAt(index) {
@@ -357,6 +390,13 @@ function ringScore(combo, gold) {
   return (gold ? GOLD_POINTS : RING_POINTS) * multiplier(combo);
 }
 
+/** Valley Flight rule: the closer the crossing to the ring centre, the bigger the bonus.
+ *  ratio = distance to centre / (ring radius × 0.90), 0 at dead centre, 1 on the rim. Up to +50 %. */
+function precisionBonus(base, ratio) {
+  const r = clamp(ratio, 0, 1);
+  return Math.round(base * 0.5 * clamp(1 - r / 0.9, 0, 1));
+}
+
 /** Points for a near-miss; it extends the chain without paying full price. */
 function grazeScore(combo) {
   return GRAZE_POINTS * multiplier(combo);
@@ -372,7 +412,7 @@ function rankFor(score, par) {
   return 'D';
 }
 
-const PAR = [26000, 43000, 66000];
+const PAR = [37000, 62000, 95000, 124000];
 
 function parFor(levelIndex) {
   return PAR[clamp(levelIndex, 0, PAR.length - 1)];
@@ -404,6 +444,7 @@ __exports.BOOST_PER_RING = BOOST_PER_RING;
 __exports.BOOST_PER_GRAZE = BOOST_PER_GRAZE;
 __exports.multiplier = multiplier;
 __exports.ringScore = ringScore;
+__exports.precisionBonus = precisionBonus;
 __exports.grazeScore = grazeScore;
 __exports.rankFor = rankFor;
 __exports.PAR = PAR;
@@ -420,7 +461,7 @@ __defs["core/physics.js"] = function (__exports, __require) {
 // replayed from a seed in tests (tests/physics.test.mjs).
 const { clamp, lerp } = __require("core/mathx.js");
 const { LANE, RING_R } = __require("core/levels.js");
-const { BOOST_PER_GRAZE, BOOST_PER_RING, TIME_PER_GOLD, TIME_PER_HIT, TIME_PER_RING, grazeScore, levelDistance, multiplier, ringScore } = __require("core/scoring.js");
+const { BOOST_PER_GRAZE, BOOST_PER_RING, TIME_PER_GOLD, TIME_PER_HIT, TIME_PER_RING, grazeScore, levelDistance, multiplier, precisionBonus, ringScore } = __require("core/scoring.js");
 
 function createState(level, field) {
   return {
@@ -448,6 +489,7 @@ function createState(level, field) {
     grazes: 0,
     misses: 0,
     hits: 0,
+    precision: 0,
     over: false,
     elapsed: 0,
     shake: 0,
@@ -524,7 +566,10 @@ function step(s, input, dt, level, field) {
       ring.judged = true;
       ring.result = 'thread';
       const pts = ringScore(n.combo, gold);
-      n.score += pts;
+      const ratio = d / (ring.r * 0.90);
+      const extra = precisionBonus(pts, ratio);
+      n.precision += extra;
+      n.score += pts + extra;
       n.combo += 1;
       n.bestCombo = Math.max(n.bestCombo, n.combo);
       n.rings += 1;
@@ -532,7 +577,10 @@ function step(s, input, dt, level, field) {
       n.timeLeft += gold ? TIME_PER_GOLD : TIME_PER_RING;
       n.boost = clamp(n.boost + BOOST_PER_RING, 0, 1);
       n.flash = 1;
-      ev.push({ type: 'thread', ring, points: pts, gold, x: ring.ox, y: ring.oy, z: ring.z, mult: multiplier(n.combo) });
+      ev.push({
+        type: 'thread', ring, points: pts, precision: extra, total: pts + extra, perfect: ratio < 0.22,
+        gold, x: ring.ox, y: ring.oy, z: ring.z, mult: multiplier(n.combo),
+      });
     } else if (d <= ring.r * 1.62) {
       ring.judged = true;
       ring.result = 'graze';
@@ -1029,6 +1077,173 @@ function drawMesas(ctx, cam, level, time) {
   ctx.globalAlpha = 1;
 }
 
+
+// --- Mega City (theme 'city'): skyline + towers along the avenue ---------------------
+// Adapté de la carte « Flying: Canyon and Mega City » de Khymera Engine (games/flying_demo,
+// MIT) et des scènes City de vfpv : on garde notre projection maison, on remplace la roche
+// par des façades, des fenêtres allumées, des enseignes et des balises de toit.
+const CITY_SLOT = 15;
+
+function cityBuilding(level, k, side) {
+  const rng = mulberry32((level.seed * 7919 + k * 104729 + (side > 0 ? 17 : 3)) | 0);
+  const z0 = k * CITY_SLOT + 0.4 + rng() * 1.8;
+  const z1 = (k + 1) * CITY_SLOT - 0.4 - rng() * 1.8;
+  const x = 8.3 + rng() * 1.4;
+  const top = 8.5 + rng() * 16;
+  const tone = rng();
+  const lit = rng();
+  const sign = rng();
+  const tall = rng();
+  return { z0, z1, x, top, tone, lit, sign, tall };
+}
+
+function drawSkyline(ctx, cam, level, time) {
+  const layers = [
+    { h: 0.085, a: 0.30, par: 0.28, seed: 11, wmin: 26, wmax: 54, min: 2 },
+    { h: 0.105, a: 0.48, par: 0.45, seed: 47, wmin: 24, wmax: 50, min: 1 },
+    { h: 0.13, a: 0.70, par: 0.65, seed: 93, wmin: 22, wmax: 46, min: 1 },
+    { h: 0.155, a: 0.9, par: 0.85, seed: 131, wmin: 20, wmax: 44, min: 0 },
+  ];
+  const span = cam.W + 280;
+  for (let li = 0; li < layers.length; li += 1) {
+    const L = layers[li];
+    if (Q.tier < L.min) continue;
+    const rng = mulberry32(level.seed + L.seed);
+    const towers = [];
+    let x = 0;
+    while (x < span) {
+      const w = L.wmin + rng() * (L.wmax - L.wmin);
+      const h = L.h * cam.H * (0.3 + rng() * 1.15);
+      const dots = [];
+      if (li >= 2 && Q.tier >= 1) {
+        const n = 2 + ((rng() * 4) | 0);
+        for (let d = 0; d < n; d += 1) dots.push([rng(), rng()]);
+      }
+      towers.push({ x, w, h, dots });
+      x += w + 3 + rng() * 12;
+    }
+    const shift = -((cam.dist * L.par * 1.6) % span);
+    const body = mixHex(level.rock[1], level.haze, 0.5 + (1 - L.a) * 0.3);
+    ctx.save();
+    ctx.globalAlpha = L.a;
+    for (let pass = 0; pass < 2; pass += 1) {
+      const ox = shift + pass * span;
+      for (const t of towers) {
+        const tx = ox + t.x;
+        if (tx > cam.W + 4 || tx + t.w < -4) continue;
+        const ty = cam.hz - t.h;
+        ctx.fillStyle = body;
+        ctx.fillRect(tx, ty, t.w, t.h + 6);
+        if (t.dots.length) {
+          ctx.fillStyle = level.win;
+          for (const [dx, dy] of t.dots) ctx.fillRect(tx + 3 + dx * (t.w - 8), ty + 4 + dy * (t.h - 10), 2.2, 1.6);
+        }
+      }
+    }
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawCityWalls(ctx, cam, level, time) {
+  const k0 = Math.floor((cam.dist + 1.2) / CITY_SLOT);
+  const k1 = Math.floor((cam.dist + 340) / CITY_SLOT);
+  const zClip = cam.dist + 1.05;
+  const winCol = level.win || '#ffd58a';
+  const neon = level.win2 || level.ring.lit;
+  for (let k = k1; k >= k0; k -= 1) {
+    for (const side of [-1, 1]) {
+      const b = cityBuilding(level, k, side);
+      if (b.z1 <= zClip + 0.2) continue;
+      const zA = Math.max(b.z0, zClip);
+      const dMid = (zA + b.z1) / 2 - cam.dist;
+      if (dMid > 335) continue;
+      const sx = side * b.x;
+      // Le bord avant est projeté au plan de coupe (x constant) : pas de trou quand un coin
+      // passe derrière la caméra.
+      const a0 = project(cam, sx, FLOOR, zA);
+      const a1 = project(cam, sx, b.top, zA);
+      const b0 = project(cam, sx, FLOOR, b.z1);
+      const b1 = project(cam, sx, b.top, b.z1);
+      if (!a0 || !a1 || !b0 || !b1) continue;
+
+      const fog = clamp(dMid / 300, 0, 1);
+      const fadeA = 1 - fog * 0.8;
+      const base = mixHex(level.rock[1 + Math.floor(b.tone * 3)], level.rock[0], 0.25);
+      ctx.fillStyle = mixHex(base, level.haze, fog * 0.62);
+      ctx.beginPath();
+      ctx.moveTo(a1.x, a1.y); ctx.lineTo(a0.x, a0.y); ctx.lineTo(b0.x, b0.y); ctx.lineTo(b1.x, b1.y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Arête de toit et arête d'angle.
+      ctx.strokeStyle = rgba(level.rockLight, 0.42 * fadeA);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(a1.x, a1.y); ctx.lineTo(b1.x, b1.y); ctx.stroke();
+      if (b.z0 >= zClip) {
+        ctx.strokeStyle = rgba(level.rockDark, 0.5 * fadeA);
+        ctx.beginPath(); ctx.moveTo(a1.x, a1.y); ctx.lineTo(a0.x, a0.y); ctx.stroke();
+      }
+
+      // Fenêtres : bandeaux horizontaux, seulement de près et hors palier bas.
+      const nearWin = Q.tier > 0 && dMid < (Q.tier >= 2 ? 150 : 105);
+      if (nearWin) {
+        const wz0 = Math.max(b.z0 + 0.85, zClip);
+        const wz1 = b.z1 - 0.85;
+        if (wz1 > wz0 + 0.4) {
+          const rows = Math.min(14, Math.floor((b.top - FLOOR - 1.2) / 1.55));
+          for (let r = 0; r < rows; r += 1) {
+            const y0 = FLOOR + 1.3 + r * 1.55;
+            const y1 = y0 + 0.62;
+            if (y1 > b.top - 0.3) break;
+            const wa = project(cam, sx, y1, wz0);
+            const wb = project(cam, sx, y0, wz0);
+            const wc = project(cam, sx, y0, wz1);
+            const wd = project(cam, sx, y1, wz1);
+            if (!wa || !wb || !wc || !wd) continue;
+            if (Math.abs(wb.y - wa.y) < 0.9) continue;
+            const litRow = Math.sin(b.tone * 40 + r * 2.7) > 0.15;
+            ctx.fillStyle = litRow ? rgba(winCol, (0.34 + 0.26 * b.lit) * fadeA) : rgba(level.rockLight, 0.1 * fadeA);
+            ctx.beginPath();
+            ctx.moveTo(wa.x, wa.y); ctx.lineTo(wb.x, wb.y); ctx.lineTo(wc.x, wc.y); ctx.lineTo(wd.x, wd.y);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+      }
+
+      // Enseigne néon verticale sur certaines tours (haut/moyen palier).
+      if (Q.tier >= 1 && b.sign > 0.58 && dMid < 120) {
+        const zs = b.z0 + (b.z1 - b.z0) * 0.28;
+        if (zs > zClip) {
+          const zs2 = zs + 0.7;
+          const ys = FLOOR + 3.2 + b.sign * 4;
+          const yt = Math.min(b.top - 0.6, ys + 6.5);
+          const q0 = project(cam, sx, yt, zs), q1 = project(cam, sx, ys, zs);
+          const q2 = project(cam, sx, ys, zs2), q3 = project(cam, sx, yt, zs2);
+          if (q0 && q1 && q2 && q3) {
+            ctx.fillStyle = rgba(b.sign > 0.8 ? winCol : neon, 0.78 * fadeA);
+            ctx.beginPath();
+            ctx.moveTo(q0.x, q0.y); ctx.lineTo(q1.x, q1.y); ctx.lineTo(q2.x, q2.y); ctx.lineTo(q3.x, q3.y);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+      }
+
+      // Balise rouge clignotante au sommet des grandes tours (palier haut).
+      if (Q.tier >= 2 && b.tall > 0.72 && dMid < 160 && Math.sin(time * 3.2 + k * 1.7 + side) > 0.2) {
+        const bl = project(cam, sx, b.top + 0.35, b.z0 + (b.z1 - b.z0) / 2);
+        if (bl) {
+          const rr = clamp(bl.s * 0.09, 1.2, 4);
+          ctx.fillStyle = `rgba(255,90,110,${0.85 * fadeA})`;
+          ctx.beginPath(); ctx.arc(bl.x, bl.y, rr, 0, TAU); ctx.fill();
+        }
+      }
+    }
+  }
+}
+
 // --- the canyon itself -------------------------------------------------------------
 function depthSamples(cam) {
   const ds = [];
@@ -1223,6 +1438,7 @@ function drawWalls(ctx, cam, level, time) {
 /** The river, built row by row so its alpha can fade in near the camera and melt
  *  into the haze far away — a single polygon never loses that "light beam" look. */
 function drawRiver(ctx, cam, level, time) {
+  if (level.noRiver) return;
   const ds = [];
   const rk = Q.tier === 0 ? 1.8 : 1;
   for (let d = 2; d < 340; d += (d < 16 ? 1.2 : d < 50 ? 3 : d < 120 ? 8 : 22) * rk) ds.push(d);
@@ -1564,9 +1780,15 @@ function drawRing(ctx, cam, level, ring, time, isNext, bloom) {
 
 function drawWorld(ctx, cam, level, field, state, time, bloom) {
   drawSky(ctx, cam, level, time);
-  drawMesas(ctx, cam, level, time);
-  drawFloor(ctx, cam, level, time);
-  drawWalls(ctx, cam, level, time);
+  if (level.theme === 'city') {
+    drawSkyline(ctx, cam, level, time);
+    drawFloor(ctx, cam, level, time);
+    drawCityWalls(ctx, cam, level, time);
+  } else {
+    drawMesas(ctx, cam, level, time);
+    drawFloor(ctx, cam, level, time);
+    drawWalls(ctx, cam, level, time);
+  }
 
   const objs = [];
   const nextId = state && state.nextRingId;
@@ -2609,7 +2831,7 @@ function drawTitle(ctx, cam, app) {
     size: 15, weight: 700, color: 'rgba(255,255,255,0.62)', letter: 5.2,
   });
 
-  label(ctx, 'Trois descentes, une seule ligne de vol.', x, 388, {
+  label(ctx, 'Quatre descentes, une seule ligne de vol.', x, 388, {
     size: 21, weight: 500, color: 'rgba(255,255,255,0.86)',
   });
   label(ctx, 'Traverse les anneaux, enchaîne les frôlements, ne touche pas la roche.', x, 418, {
@@ -2657,10 +2879,21 @@ function drawTitle(ctx, cam, app) {
   hx += keyCap(ctx, hx, h - 58, '← →', 'niveau') + 22;
   hx += keyCap(ctx, hx, h - 58, 'M', 'son') + 22;
   hx += keyCap(ctx, hx, h - 58, 'F', 'plein écran') + 22;
+  hx += keyCap(ctx, hx, h - 58, 'V', 'caméra') + 22;
 
-  label(ctx, 'v4.0 · 100 % hors-ligne · souris, clavier ou tactile', x, h - 24, {
+  label(ctx, 'v5.0 · 100 % hors-ligne · souris, clavier ou tactile', x, h - 24, {
     size: 11, weight: 500, color: 'rgba(255,255,255,0.3)',
   });
+}
+
+/** Card layout of the level select screen; shared with main.js for pointer hit-testing. */
+function selectLayout(w) {
+  const n = LEVELS.length;
+  const gap = 18;
+  const ch = 292;
+  const cw = Math.min(330, Math.floor((w - 120 - gap * (n - 1)) / n));
+  const total = cw * n + gap * (n - 1);
+  return { cw, ch, gap, y: 226, x0: (w - total) / 2 };
 }
 
 function drawSelect(ctx, cam, app) {
@@ -2671,14 +2904,12 @@ function drawSelect(ctx, cam, app) {
   label(ctx, 'CHOISIS TA DESCENTE', 92, 126, {
     size: 12, weight: 800, color: 'rgba(255,255,255,0.5)', letter: 3.4,
   });
-  label(ctx, 'Trois terrains, trois vitesses.', 92, 176, {
+  label(ctx, 'Quatre terrains, quatre vitesses.', 92, 176, {
     size: 34, weight: 800, color: '#ffffff',
   });
 
-  const cw = 330, ch = 292, gap = 26;
-  const total = cw * 3 + gap * 2;
-  let x = (w - total) / 2;
-  const y = 226;
+  const { cw, ch, gap, y, x0 } = selectLayout(w);
+  let x = x0;
   for (let i = 0; i < LEVELS.length; i += 1) {
     const L = LEVELS[i];
     const on = i === app.levelIndex;
@@ -2733,7 +2964,7 @@ function drawSelect(ctx, cam, app) {
     label(ctx, best ? `RECORD ${fmt(best)}` : 'AUCUN RECORD', x + 22, y + lift + 262, {
       size: 11, weight: 700, color: best ? GOLD : 'rgba(255,255,255,0.32)', letter: 1.4,
     });
-    label(ctx, on ? 'ENTRÉE POUR VOLER' : 'CLIC POUR CHOISIR', x + cw - 22, y + lift + 262, {
+    label(ctx, on ? 'ENTRÉE' : 'CLIC', x + cw - 22, y + lift + 262, {
       size: 11, weight: 700, align: 'right', color: on ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.3)', letter: 1.2,
     });
     x += cw + gap;
@@ -2767,6 +2998,7 @@ function drawPause(ctx, cam, app) {
     ['ÉCHAP', 'reprendre'],
     ['R', 'recommencer'],
     ['Q', 'menu principal'],
+    ['V', ['caméra : poursuite', 'caméra : plan large', 'caméra : cockpit'][app.view || 0]],
     ['M', app.muted ? 'son coupé' : 'son actif'],
   ];
   items.forEach(([k, v], i) => {
@@ -2841,17 +3073,18 @@ function drawResults(ctx, cam, app) {
     ['Frôlements', `${r.grazes}`, '#ffffff'],
     ['Anneaux ratés', `${r.misses}`, r.misses ? '#ff9a8f' : '#ffffff'],
     ['Roche touchée', `${r.hits}`, r.hits ? '#ff9a8f' : '#ffffff'],
+    ['Bonus de précision', `+${fmt(r.precision)}`, r.precision ? '#9ff5e8' : 'rgba(255,255,255,0.4)'],
     ['Bonus de chaîne', `+${fmt(r.bonus)}`, r.bonus >= 0 ? '#9ff5e8' : '#ff9a8f'],
   ];
   rows.forEach(([k, v, color], i) => {
-    const yy = py + 250 + i * 25;
+    const yy = py + 246 + i * 23;
     label(ctx, k, px + 300, yy, { size: 13, weight: 500, color: 'rgba(255,255,255,0.55)' });
     label(ctx, v, px + panelW - 44, yy, { size: 14, weight: 700, align: 'right', color });
   });
 
   // Footer
   const by = py + panelH - 74;
-  const label2 = app.campaignDone ? 'REJOUER LA CAMPAGNE' : (app.levelIndex < 2 ? 'DESCENTE SUIVANTE' : 'RECOMMENCER');
+  const label2 = app.campaignDone ? 'REJOUER LA CAMPAGNE' : (app.levelIndex < LEVELS.length - 1 ? 'DESCENTE SUIVANTE' : 'RECOMMENCER');
   const bw = pillButton(ctx, px + 44, by, `${label2} · ENTRÉE`, { size: 14, h: 44, fill: '#f2fffd' });
   pillButton(ctx, px + 44 + bw + 14, by, 'REJOUER · R', {
     size: 14, h: 44, fill: 'rgba(255,255,255,0.10)', color: '#ffffff', stroke: 'rgba(255,255,255,0.2)',
@@ -2879,12 +3112,13 @@ function computeResults(app, state) {
   const score = Math.max(0, state.score + bonus);
   const par = parFor(app.levelIndex);
   return {
-    score, bonus, rank: rankFor(score, par),
+    score, bonus, rank: rankFor(score, par), precision: state.precision || 0,
     rings: state.rings, golds: state.golds, grazes: state.grazes, misses: state.misses, hits: state.hits,
   };
 }
 
 __exports.drawTitle = drawTitle;
+__exports.selectLayout = selectLayout;
 __exports.drawSelect = drawSelect;
 __exports.drawPause = drawPause;
 __exports.drawResults = drawResults;
@@ -3078,7 +3312,7 @@ const { makeCamera, drawWorld, FOCAL } = __require("gfx/world.js");
 const { drawPlane, drawContrails } = __require("gfx/plane.js");
 const { Bloom, PostFX, Popups, Bursts } = __require("gfx/fx.js");
 const { drawHud } = __require("gfx/hud.js");
-const { drawTitle, drawSelect, drawPause, drawResults, computeResults } = __require("ui/screens.js");
+const { drawTitle, drawSelect, drawPause, drawResults, computeResults, selectLayout } = __require("ui/screens.js");
 const { AudioEngine } = __require("audio.js");
 const { Q, setTier } = __require("gfx/quality.js");
 
@@ -3117,6 +3351,7 @@ const app = {
   demoT: 0,
   tier: 2,
   quality: 'high',
+  view: 0, // 0 poursuite, 1 plan large, 2 cockpit (touche V — idée Valley Flight 2000)
 };
 
 // --- optional profiler (?perf=1): rolling per-section averages in window.__perf ------------
@@ -3249,10 +3484,11 @@ function syncCamera(dt, exact = false) {
   cam.camY = lerp(cam.camY, s.camY * 0.78, k);
   cam.pitch = lerp(cam.pitch, s.pitch, k);
   cam.roll = lerp(cam.roll, s.roll, k);
-  cam.hz = H * 0.455 + cam.pitch * 54 + cam.camY * 7;
+  cam.hz = H * (app.view === 2 ? 0.5 : 0.455) + cam.pitch * 54 + cam.camY * 7;
   // FOV kick: the world breathes wider while boosting, which is what sells the speed.
   const over = Math.max(0, s.speed / s.cruise - 1);
-  cam.focal = lerp(cam.focal, FOCAL * (1 - (s.boosting ? 0.115 : 0) - over * 0.055), k);
+  const vf = app.view === 1 ? 0.8 : app.view === 2 ? 1.22 : 1;
+  cam.focal = lerp(cam.focal, FOCAL * vf * (1 - (s.boosting ? 0.115 : 0) - over * 0.055), k);
   const sh = s.shake;
   cam.sx = noise1(app.time * 61.3) * 15 * sh + noise1(app.time * 23.1) * 5 * sh;
   cam.sy = noise1(app.time * 47.7) * 13 * sh;
@@ -3284,7 +3520,7 @@ function keyDown(e) {
       app.audio.ui(d > 0);
       resetDemo();
     }
-    if (k === '1' || k === '2' || k === '3') {
+    if (/^[1-9]$/.test(k) && Number(k) <= LEVELS.length) {
       app.levelIndex = Number(k) - 1;
       app.level = LEVELS[app.levelIndex];
       app.audio.ui(true);
@@ -3296,8 +3532,10 @@ function keyDown(e) {
     }
   } else if (app.screen === 'play') {
     if (k === 'Escape') { app.screen = 'pause'; app.audio.ui(false); }
+    else if (k === 'v' || k === 'V') cycleView();
   } else if (app.screen === 'pause') {
     if (k === 'Escape') { app.screen = 'play'; app.audio.ui(true); }
+    else if (k === 'v' || k === 'V') cycleView();
     else if (k === 'r' || k === 'R') startRun(app.levelIndex);
     else if (k === 'q' || k === 'Q') { app.screen = 'title'; resetDemo(); }
     else if (k === 'Enter') { app.screen = 'play'; }
@@ -3330,11 +3568,10 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (app.screen === 'select') {
     // click a card
-    const cw = 330, gap = 26;
-    const total = cw * 3 + gap * 2;
-    const x0 = (W - total) / 2;
-    const idx = clamp(Math.floor((p.x - x0) / (cw + gap)), 0, 2);
-    if (p.y > 226 && p.y < 226 + 292) {
+    const lay = selectLayout(W);
+    const rel = (p.x - lay.x0) % (lay.cw + lay.gap);
+    const idx = Math.floor((p.x - lay.x0) / (lay.cw + lay.gap));
+    if (p.x >= lay.x0 && idx >= 0 && idx < LEVELS.length && rel <= lay.cw && p.y > lay.y - 8 && p.y < lay.y + lay.ch) {
       if (idx === app.levelIndex) startRun(idx);
       else { app.levelIndex = idx; app.level = LEVELS[idx]; resetDemo(); app.audio.ui(true); }
       return;
@@ -3471,7 +3708,7 @@ function update(dt) {
 
   // contrails
   const planePos = planeScreen(cur);
-  if (Math.random() < 0.55) {
+  if (app.view !== 2 && Math.random() < 0.55) {
     app.contrails.push({
       x: planePos.x + (Math.random() - 0.5) * 40,
       y: planePos.y + 30,
@@ -3499,11 +3736,63 @@ function update(dt) {
 
 function planeScreen(s) {
   const rollPx = s.roll * 46;
+  if (app.view === 1) {
+    // Plan large : l'appareil est plus loin, plus petit, plus haut dans le cadre.
+    return {
+      x: W / 2 + rollPx * 0.8,
+      y: H * 0.645 - s.pitch * 26 + Math.sin(app.time * 2.1) * 1.2,
+      scale: 0.98,
+    };
+  }
   return {
     x: W / 2 + rollPx,
     y: H * 0.705 - s.pitch * 34 + Math.sin(app.time * 2.1) * 1.6,
     scale: 1.34,
   };
+}
+
+const VIEW_NAMES = ['Poursuite', 'Plan large', 'Cockpit'];
+
+function cycleView() {
+  app.view = (app.view + 1) % 3;
+  app.popups.add(VIEW_NAMES[app.view].toUpperCase(), W / 2, H * 0.2, {
+    color: '#eafffb', size: 18, weight: 800, life: 1.0,
+  });
+  app.audio.ui(true);
+}
+
+/** Cockpit view: canopy frame + reticle locked on the flight axis (Valley Flight 2000). */
+function drawCockpit(ctx, cam) {
+  const w = W, h = H;
+  ctx.save();
+  ctx.fillStyle = 'rgba(4,8,14,0.93)';
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(w, 0); ctx.lineTo(w, 50); ctx.lineTo(0, 50); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(0, 50); ctx.lineTo(120, 50); ctx.lineTo(44, h - 122); ctx.lineTo(0, h - 122); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(w, 50); ctx.lineTo(w - 120, 50); ctx.lineTo(w - 44, h - 122); ctx.lineTo(w, h - 122); ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(0, h - 122); ctx.lineTo(330, h - 98); ctx.lineTo(w / 2, h - 72);
+  ctx.lineTo(w - 330, h - 98); ctx.lineTo(w, h - 122); ctx.lineTo(w, h); ctx.lineTo(0, h);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(160,220,255,0.24)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(120, 50); ctx.lineTo(44, h - 122); ctx.lineTo(330, h - 98); ctx.lineTo(w / 2, h - 72);
+  ctx.lineTo(w - 330, h - 98); ctx.lineTo(w - 44, h - 122); ctx.lineTo(w - 120, 50);
+  ctx.stroke();
+  const cx = cam.W / 2 + cam.sx;
+  const cy = cam.hz + cam.sy;
+  ctx.strokeStyle = 'rgba(160,255,240,0.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(cx, cy, 20, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx - 36, cy); ctx.lineTo(cx - 13, cy);
+  ctx.moveTo(cx + 13, cy); ctx.lineTo(cx + 36, cy);
+  ctx.moveTo(cx, cy - 36); ctx.lineTo(cx, cy - 13);
+  ctx.moveTo(cx, cy + 13); ctx.lineTo(cx, cy + 36);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(160,255,240,0.9)';
+  ctx.beginPath(); ctx.arc(cx, cy, 2.4, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
 }
 
 function handleEvents(events) {
@@ -3513,10 +3802,12 @@ function handleEvents(events) {
     if (e.type === 'thread') {
       const px = W / 2 + (e.ring.ox - s.camX) * 30;
       const py = H * 0.46 - (e.ring.oy - s.camY) * 26;
-      app.popups.add(`+${e.points}`, px, py, {
+      const ptsTotal = e.total ?? e.points;
+      app.popups.add(`+${ptsTotal}`, px, py, {
         color: e.gold ? '#ffe89a' : '#eafffb', size: e.gold ? 34 : 26,
       });
       if (e.gold) app.popups.add('ANNEAU D\u2019OR', px, py - 34, { color: '#ffd45c', size: 15, weight: 800, life: 1.3 });
+      if (e.perfect) app.popups.add('PLEIN AXE', px, py - (e.gold ? 54 : 32), { color: '#9ff5e8', size: 14, weight: 800, life: 1.1 });
       app.audio.ring(e.gold);
       if (e.gold && navigator.vibrate) navigator.vibrate(14);
       s.shake = Math.min(1, s.shake + (e.gold ? 0.35 : 0.14));
@@ -3621,7 +3912,7 @@ function render() {
   ctx.restore();
   pt = pmark('bloom', pt);
 
-  if (app.screen !== 'title' && app.screen !== 'select') {
+  if (app.screen !== 'title' && app.screen !== 'select' && app.view !== 2) {
     const p = planeScreen(s);
     drawPlane(ctx, {
       x: p.x, y: p.y, scale: p.scale, roll: s.roll, pitch: s.pitch,
@@ -3643,6 +3934,7 @@ function render() {
 
   app.popups.draw(ctx);
   app.bursts.draw(ctx);
+  if (app.view === 2 && (app.screen === 'play' || app.screen === 'pause')) drawCockpit(ctx, cam);
   pt = pmark('fx', pt);
 
   if (app.screen === 'play' || app.screen === 'pause') {
@@ -3726,6 +4018,8 @@ function setupShots() {
   app.fade = 0;
   app.time = 11.4;
   const lvl = Number(params.get('level') || 0);
+  const viewParam = Number(params.get('view'));
+  if (viewParam === 1 || viewParam === 2) app.view = viewParam;
   if (shot === 'title') {
     resetDemo();
     simulate(app.demoState, app.demoField, 18);
@@ -3743,18 +4037,18 @@ function setupShots() {
     app.camera = makeCamera();
     syncCamera(1, true);
   } else if (shot === 'play') {
-    startRun(clamp(lvl, 0, 2), { simulateSeconds: 26, silent: true });
+    startRun(clamp(lvl, 0, LEVELS.length - 1), { simulateSeconds: 26, silent: true });
     app.camera = makeCamera();
     syncCamera(1, true);
   } else if (shot === 'bank') {
-    startRun(clamp(lvl, 0, 2), { simulateSeconds: 26, silent: true });
+    startRun(clamp(lvl, 0, LEVELS.length - 1), { simulateSeconds: 26, silent: true });
     app.state.roll = -0.58;
     app.camera = makeCamera();
     syncCamera(1, true);
     app.camera.roll = -0.58;
     app.camera.focal = FOCAL * 0.94;
   } else if (shot === 'ring') {
-    startRun(clamp(lvl, 0, 2), { silent: true });
+    startRun(clamp(lvl, 0, LEVELS.length - 1), { silent: true });
     simulate(app.state, app.field, 24);
     simulate(app.state, app.field, 90, (st) => {
       const r = nearestRing(app.field, st.dist, 60);
@@ -3763,7 +4057,7 @@ function setupShots() {
     app.camera = makeCamera();
     syncCamera(1, true);
   } else if (shot === 'end') {
-    startRun(clamp(lvl, 0, 2), { silent: true });
+    startRun(clamp(lvl, 0, LEVELS.length - 1), { silent: true });
     simulate(app.state, app.field, 140);
     app.state.over = true;
     app.results = computeResults(app, app.state);

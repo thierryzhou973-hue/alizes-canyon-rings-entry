@@ -1,17 +1,35 @@
-# ALIZÉS — Canyon of Rings · v4.2
+# ALIZÉS — Canyon of Rings · v5.0
 
 Original static flight game for the make.fun "Make the best flight game" competition — rebuilt from scratch in **v4.0** as a modular, perspective-projected arcade flyer.
 
-Three descents, one flight line: a red canyon at dawn, a white salt mirror at noon, a bioluminescent night descent. Hand-rolled 3D projection on a 2D canvas, no library, no network request, no asset file.
+Four descents, one flight line: a red canyon at dawn, a white salt mirror at noon, a bioluminescent night descent, and a neon **Mega City** at dusk. Hand-rolled 3D projection on a 2D canvas, no library, no network request, no asset file.
 
 ![ALIZÉS gameplay — the giant ring dead ahead](screenshots/2-play.jpg)
+
+## What v5.0 adds — fusion with the six flight games of `depot-temporaire`
+
+The private archive `thierryzhou973-hue/depot-temporaire` (release `jeux-de-vol`, asset `Jeux-de-vol-6-projets.zip`, 82 MB) held six flight projects. **No third-party code was copied**: every idea was re-implemented in ALIZÉS's own engine and the sources are credited in [`docs/FUSION.md`](docs/FUSION.md).
+
+| source project | what it is | taken into v5.0 |
+|---|---|---|
+| `valleyflight` (SGI, 1999, binary only) | hoops, smaller = more points, 3 viewpoints (chase / long shot / pilot) | **precision bonus**, **V cameras** with a cockpit view |
+| `khymera-engine` (C++17 Vulkan, MIT) | "Flying: Canyon and Mega City maps" | **Mega City** level |
+| `skytail` (TS, MIT), `drone-range` (TS, AGPL-3.0), `vfpv` (Godot 4), `webgl-flight-simulator` (JS) | ring world + energy, drone physics, FPV gates, HP + timer | read, not carried over |
+
+- **Level 4 — Mega City** (`theme: 'city'`, 100 s, cruise 54, seed 4404): two rows of towers on a 15-unit slot grid, lit window bands and neon signs per quality tier, rooftop beacons on high, no river, dusk skyline with sun and stars. The level select now lays out **4 cards** (`selectLayout(w)` shared by the drawing code and the click hit-test); keys `1`–`4`, campaign runs over 4 descents.
+- **Precision bonus** (Valley Flight): `precisionBonus(base, ratio) = round(base × 0.5 × clamp(1 − ratio / 0.9, 0, 1))`, where `ratio = distance / (radius × 0.9)`. Dead centre pays **+50 %** of the ring's base points, the rim almost nothing. A `thread` event now carries `{ points, precision, total, perfect }` (`perfect` when `ratio < 0.22`); popups show `+total` and a « PLEIN AXE » tag on perfect threads; the results card lists « Bonus de précision ».
+- **Three cameras, key V** (Valley Flight): 0 chase (default) · 1 long shot (focal × 0.8, jet smaller and higher) · 2 cockpit (focal × 1.22, no jet, no contrails — canopy frame, dashboard and a reticle locked on the flight axis). Works in flight and in pause; `?view=1|2` forces a view for captures.
+- **Re-tuned pars**: `PAR = [37000, 62000, 95000, 124000]` (≈ 54 % of the autopilot score on each level).
+- **Tests**: 24 (`node --test`), including the four levels and the precision bonus (centre = +50, rim < centre, outside = 0).
+- **Measured on Mega City** — headless Chromium (software raster), 1280 × 720, `game.html` over `file://`, auto low tier: **60.3 fps** at ×1, **48.8 fps** at ×4, **33.0 fps** at ×6 (Canyon holds 44.8 fps at ×6).
+- Verified on `file://`: title → select → Mega City → V (chase → long shot → cockpit) → pause → resume → results, zero console error.
 
 ## What v4.0 changes
 
 | | v3.5 | **v4.0** |
 |---|---|---|
 | **World** | Flat 2D hills and a painted floor | Perspective projection (`FOCAL 900`): canyon walls built from world-space quads, strata, erosion ribs, crest shadow, cracks; per-segment haze |
-| **Levels** | One scenery | **3 levels** — Canyon of Rings (90 s), Salt Mirror (85 s), Night Descent (95 s, aurora, bioluminescent river) |
+| **Levels** | One scenery | **3 levels in v4.0** (4 in v5.0) — Canyon of Rings (90 s), Salt Mirror (85 s), Night Descent (95 s, aurora, bioluminescent river) |
 | **Course** | Rings spawn forever | Course with a finish line (`goal` distance): the descent ends when you cross it or the clock hits zero |
 | **Scoring** | +1000 per ring | Ring 100 / gold 220 / graze 30, combo ×1 to ×8, end-of-run chain bonus, ranks D→S against a par per level, records in `localStorage` |
 | **Aircraft** | Flat silhouette | Layered jet: afterburner with hot core, swept wings, deflected flaps, intakes, canopy with specular, fin, nozzle petals, wingtip nav lights, vapour above cruise speed, damage marks |
@@ -19,7 +37,7 @@ Three descents, one flight line: a red canyon at dawn, a white salt mirror at no
 | **HUD** | 3 blocks + score strip | Score + combo badge, clock, rings / grazes / misses, speed dial, altitude tape, boost + heat bar, course progress, reticle |
 | **Audio** | Silent | Procedural WebAudio: engine saws, filtered wind, ring / graze / hit / boost / UI cues — zero files |
 | **Screens** | Title + end | Title with live demo flight, level select, pause, results with rank card, campaign progression across the 3 levels |
-| **Engine** | 483-line single file | 12 ES modules under `game/src/` (`core/` pure & tested, `gfx/`, `ui/`), 22 unit tests |
+| **Engine** | 483-line single file | 13 ES modules under `game/src/` (`core/` pure & tested, `gfx/`, `ui/`), 24 unit tests |
 
 ## What v4.1 adds
 
@@ -56,18 +74,19 @@ game/
     audio.js          procedural WebAudio engine + one-shots
     core/
       mathx.js        clamp, lerp, mulberry32, colour mixing
-      levels.js       3 level definitions, pathAt(z), deterministic ring/hazard field
-      scoring.js      points, combo, ranks, par, end-of-run bonus
+      levels.js       4 level definitions (canyon, salt, night, city), pathAt(z), deterministic ring/hazard field
+      scoring.js      points, combo, precision bonus, ranks, par, end-of-run bonus
       physics.js      step(state, input, dt, level, field) → { state, events }, autopilot
     gfx/
       draw.js         rounded rects, text, glows, tabular digits
-      world.js        sky, sun, stars, aurora, mesas, canyon walls, floor, river, rings, hazards
+      world.js        sky, sun, stars, aurora, mesas, canyon walls, city skyline & towers, floor, river, rings, hazards
       plane.js        the jet
       fx.js           bloom buffer, speed streaks, vignette, grain, popups, bursts
       hud.js          in-flight HUD
     ui/
       screens.js      title, select, pause, results
-tests/                node --test (22 tests, no dependencies)
+tests/                node --test (24 tests, no dependencies)
+docs/FUSION.md        what the v5.0 fusion took from the six depot-temporaire flight games
 tools/
   build-single.mjs    bundles game/src into the standalone ../game.html
 game.html             built single-file game (file:// friendly)
@@ -89,7 +108,7 @@ grain and streaks after 90 slow frames; `localStorage` failures are swallowed (p
 ## Testing
 
 ```bash
-node --test          # 22 tests: levels, field determinism, physics, collision, scoring
+node --test          # 24 tests: levels, field determinism, physics, collision, precision bonus, scoring
 ```
 
 Verified in Chromium 1280 × 720 (Playwright, headless): title → select → play, keyboard steering and boost,
@@ -98,11 +117,12 @@ Frame rate measured in software-rendered headless Chromium: 37 fps (hardware GPU
 
 Reference autopilot run per level (deterministic, `node` script):
 
-| level | duration | rings | score + bonus | par |
-|---|---|---|---|---|
-| Canyon of Rings | 83.0 s | 61 | 42 080 + 5 795 = 47 875 | 26 000 |
-| Salt Mirror | 78.4 s | 85 | 71 120 + 8 075 = 79 195 | 43 000 |
-| Night Descent | 87.6 s | 128 | 109 720 + 12 160 = 121 880 | 66 000 |
+| level | duration | rings | precision | score + chain bonus | total | par |
+|---|---|---|---|---|---|---|
+| Canyon of Rings | 83.0 s | 61 | 21 040 | 63 120 + 5 795 | **68 915** | 37 000 |
+| Salt Mirror | 78.4 s | 85 | 35 520 | 106 640 + 8 075 | **114 715** | 62 000 |
+| Night Descent | 87.6 s | 128 | 54 647 | 164 367 + 12 160 | **176 527** | 95 000 |
+| Mega City | 92.2 s | 162 | 71 273 | 214 913 + 15 390 | **230 303** | 124 000 |
 
 ## Play
 
@@ -114,7 +134,7 @@ node serve.ts        # http://localhost:8080  for the modular version (ES module
 ```
 
 **Arrows / WASD / ZQSD** or **pointer drag**: steer · **Shift / Space**: boost · **Ctrl / X**: brake ·
-**Enter / Space**: confirm · **Esc**: pause · **R**: restart · **Q** (menus): back · **M**: mute · **F**: fullscreen.
+**Enter / Space**: confirm · **Esc**: pause · **R**: restart · **V**: camera (chase / long shot / cockpit) · **Q** (menus): back · **M**: mute · **F**: fullscreen.
 
 ## Screenshots (`shots.json` → Chromium 1280 × 720, frozen states)
 
@@ -122,11 +142,11 @@ node serve.ts        # http://localhost:8080  for the modular version (ES module
 |---|---|---|
 | 1 | `?shot=title` | Title over the canyon, live demo flight |
 | 2 | `?shot=play` | Chase view, Canyon of Rings, full HUD |
-| 3 | `?shot=ring&level=2` | Threading a ring in Night Descent |
-| 4 | `?shot=end` | Results card, rank S, 47 875 |
+| 3 | `?shot=ring&level=3` | Threading a ring in Mega City |
+| 4 | `?shot=end&level=3` | Results card, rank S, 230 303, with the precision-bonus row |
 
 All four are real renders of `game/index.html` (no mock-ups). Other frozen states: `?shot=select`,
-`?shot=bank`, `?shot=play&level=0|1|2`, `?shot=ring&level=0|1|2`, `?shot=end&level=0|1|2`.
+`?shot=bank`, `?shot=play&level=0..3`, `?shot=ring&level=0..3`, `?shot=end&level=0..3`, `&view=1|2`.
 
 ## Build dossier
 

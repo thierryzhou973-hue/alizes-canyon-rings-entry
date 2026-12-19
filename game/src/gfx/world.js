@@ -291,6 +291,173 @@ function drawMesas(ctx, cam, level, time) {
   ctx.globalAlpha = 1;
 }
 
+
+// --- Mega City (theme 'city'): skyline + towers along the avenue ---------------------
+// Adapté de la carte « Flying: Canyon and Mega City » de Khymera Engine (games/flying_demo,
+// MIT) et des scènes City de vfpv : on garde notre projection maison, on remplace la roche
+// par des façades, des fenêtres allumées, des enseignes et des balises de toit.
+const CITY_SLOT = 15;
+
+function cityBuilding(level, k, side) {
+  const rng = mulberry32((level.seed * 7919 + k * 104729 + (side > 0 ? 17 : 3)) | 0);
+  const z0 = k * CITY_SLOT + 0.4 + rng() * 1.8;
+  const z1 = (k + 1) * CITY_SLOT - 0.4 - rng() * 1.8;
+  const x = 8.3 + rng() * 1.4;
+  const top = 8.5 + rng() * 16;
+  const tone = rng();
+  const lit = rng();
+  const sign = rng();
+  const tall = rng();
+  return { z0, z1, x, top, tone, lit, sign, tall };
+}
+
+function drawSkyline(ctx, cam, level, time) {
+  const layers = [
+    { h: 0.085, a: 0.30, par: 0.28, seed: 11, wmin: 26, wmax: 54, min: 2 },
+    { h: 0.105, a: 0.48, par: 0.45, seed: 47, wmin: 24, wmax: 50, min: 1 },
+    { h: 0.13, a: 0.70, par: 0.65, seed: 93, wmin: 22, wmax: 46, min: 1 },
+    { h: 0.155, a: 0.9, par: 0.85, seed: 131, wmin: 20, wmax: 44, min: 0 },
+  ];
+  const span = cam.W + 280;
+  for (let li = 0; li < layers.length; li += 1) {
+    const L = layers[li];
+    if (Q.tier < L.min) continue;
+    const rng = mulberry32(level.seed + L.seed);
+    const towers = [];
+    let x = 0;
+    while (x < span) {
+      const w = L.wmin + rng() * (L.wmax - L.wmin);
+      const h = L.h * cam.H * (0.3 + rng() * 1.15);
+      const dots = [];
+      if (li >= 2 && Q.tier >= 1) {
+        const n = 2 + ((rng() * 4) | 0);
+        for (let d = 0; d < n; d += 1) dots.push([rng(), rng()]);
+      }
+      towers.push({ x, w, h, dots });
+      x += w + 3 + rng() * 12;
+    }
+    const shift = -((cam.dist * L.par * 1.6) % span);
+    const body = mixHex(level.rock[1], level.haze, 0.5 + (1 - L.a) * 0.3);
+    ctx.save();
+    ctx.globalAlpha = L.a;
+    for (let pass = 0; pass < 2; pass += 1) {
+      const ox = shift + pass * span;
+      for (const t of towers) {
+        const tx = ox + t.x;
+        if (tx > cam.W + 4 || tx + t.w < -4) continue;
+        const ty = cam.hz - t.h;
+        ctx.fillStyle = body;
+        ctx.fillRect(tx, ty, t.w, t.h + 6);
+        if (t.dots.length) {
+          ctx.fillStyle = level.win;
+          for (const [dx, dy] of t.dots) ctx.fillRect(tx + 3 + dx * (t.w - 8), ty + 4 + dy * (t.h - 10), 2.2, 1.6);
+        }
+      }
+    }
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawCityWalls(ctx, cam, level, time) {
+  const k0 = Math.floor((cam.dist + 1.2) / CITY_SLOT);
+  const k1 = Math.floor((cam.dist + 340) / CITY_SLOT);
+  const zClip = cam.dist + 1.05;
+  const winCol = level.win || '#ffd58a';
+  const neon = level.win2 || level.ring.lit;
+  for (let k = k1; k >= k0; k -= 1) {
+    for (const side of [-1, 1]) {
+      const b = cityBuilding(level, k, side);
+      if (b.z1 <= zClip + 0.2) continue;
+      const zA = Math.max(b.z0, zClip);
+      const dMid = (zA + b.z1) / 2 - cam.dist;
+      if (dMid > 335) continue;
+      const sx = side * b.x;
+      // Le bord avant est projeté au plan de coupe (x constant) : pas de trou quand un coin
+      // passe derrière la caméra.
+      const a0 = project(cam, sx, FLOOR, zA);
+      const a1 = project(cam, sx, b.top, zA);
+      const b0 = project(cam, sx, FLOOR, b.z1);
+      const b1 = project(cam, sx, b.top, b.z1);
+      if (!a0 || !a1 || !b0 || !b1) continue;
+
+      const fog = clamp(dMid / 300, 0, 1);
+      const fadeA = 1 - fog * 0.8;
+      const base = mixHex(level.rock[1 + Math.floor(b.tone * 3)], level.rock[0], 0.25);
+      ctx.fillStyle = mixHex(base, level.haze, fog * 0.62);
+      ctx.beginPath();
+      ctx.moveTo(a1.x, a1.y); ctx.lineTo(a0.x, a0.y); ctx.lineTo(b0.x, b0.y); ctx.lineTo(b1.x, b1.y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Arête de toit et arête d'angle.
+      ctx.strokeStyle = rgba(level.rockLight, 0.42 * fadeA);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(a1.x, a1.y); ctx.lineTo(b1.x, b1.y); ctx.stroke();
+      if (b.z0 >= zClip) {
+        ctx.strokeStyle = rgba(level.rockDark, 0.5 * fadeA);
+        ctx.beginPath(); ctx.moveTo(a1.x, a1.y); ctx.lineTo(a0.x, a0.y); ctx.stroke();
+      }
+
+      // Fenêtres : bandeaux horizontaux, seulement de près et hors palier bas.
+      const nearWin = Q.tier > 0 && dMid < (Q.tier >= 2 ? 150 : 105);
+      if (nearWin) {
+        const wz0 = Math.max(b.z0 + 0.85, zClip);
+        const wz1 = b.z1 - 0.85;
+        if (wz1 > wz0 + 0.4) {
+          const rows = Math.min(14, Math.floor((b.top - FLOOR - 1.2) / 1.55));
+          for (let r = 0; r < rows; r += 1) {
+            const y0 = FLOOR + 1.3 + r * 1.55;
+            const y1 = y0 + 0.62;
+            if (y1 > b.top - 0.3) break;
+            const wa = project(cam, sx, y1, wz0);
+            const wb = project(cam, sx, y0, wz0);
+            const wc = project(cam, sx, y0, wz1);
+            const wd = project(cam, sx, y1, wz1);
+            if (!wa || !wb || !wc || !wd) continue;
+            if (Math.abs(wb.y - wa.y) < 0.9) continue;
+            const litRow = Math.sin(b.tone * 40 + r * 2.7) > 0.15;
+            ctx.fillStyle = litRow ? rgba(winCol, (0.34 + 0.26 * b.lit) * fadeA) : rgba(level.rockLight, 0.1 * fadeA);
+            ctx.beginPath();
+            ctx.moveTo(wa.x, wa.y); ctx.lineTo(wb.x, wb.y); ctx.lineTo(wc.x, wc.y); ctx.lineTo(wd.x, wd.y);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+      }
+
+      // Enseigne néon verticale sur certaines tours (haut/moyen palier).
+      if (Q.tier >= 1 && b.sign > 0.58 && dMid < 120) {
+        const zs = b.z0 + (b.z1 - b.z0) * 0.28;
+        if (zs > zClip) {
+          const zs2 = zs + 0.7;
+          const ys = FLOOR + 3.2 + b.sign * 4;
+          const yt = Math.min(b.top - 0.6, ys + 6.5);
+          const q0 = project(cam, sx, yt, zs), q1 = project(cam, sx, ys, zs);
+          const q2 = project(cam, sx, ys, zs2), q3 = project(cam, sx, yt, zs2);
+          if (q0 && q1 && q2 && q3) {
+            ctx.fillStyle = rgba(b.sign > 0.8 ? winCol : neon, 0.78 * fadeA);
+            ctx.beginPath();
+            ctx.moveTo(q0.x, q0.y); ctx.lineTo(q1.x, q1.y); ctx.lineTo(q2.x, q2.y); ctx.lineTo(q3.x, q3.y);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+      }
+
+      // Balise rouge clignotante au sommet des grandes tours (palier haut).
+      if (Q.tier >= 2 && b.tall > 0.72 && dMid < 160 && Math.sin(time * 3.2 + k * 1.7 + side) > 0.2) {
+        const bl = project(cam, sx, b.top + 0.35, b.z0 + (b.z1 - b.z0) / 2);
+        if (bl) {
+          const rr = clamp(bl.s * 0.09, 1.2, 4);
+          ctx.fillStyle = `rgba(255,90,110,${0.85 * fadeA})`;
+          ctx.beginPath(); ctx.arc(bl.x, bl.y, rr, 0, TAU); ctx.fill();
+        }
+      }
+    }
+  }
+}
+
 // --- the canyon itself -------------------------------------------------------------
 function depthSamples(cam) {
   const ds = [];
@@ -485,6 +652,7 @@ function drawWalls(ctx, cam, level, time) {
 /** The river, built row by row so its alpha can fade in near the camera and melt
  *  into the haze far away — a single polygon never loses that "light beam" look. */
 function drawRiver(ctx, cam, level, time) {
+  if (level.noRiver) return;
   const ds = [];
   const rk = Q.tier === 0 ? 1.8 : 1;
   for (let d = 2; d < 340; d += (d < 16 ? 1.2 : d < 50 ? 3 : d < 120 ? 8 : 22) * rk) ds.push(d);
@@ -826,9 +994,15 @@ function drawRing(ctx, cam, level, ring, time, isNext, bloom) {
 
 export function drawWorld(ctx, cam, level, field, state, time, bloom) {
   drawSky(ctx, cam, level, time);
-  drawMesas(ctx, cam, level, time);
-  drawFloor(ctx, cam, level, time);
-  drawWalls(ctx, cam, level, time);
+  if (level.theme === 'city') {
+    drawSkyline(ctx, cam, level, time);
+    drawFloor(ctx, cam, level, time);
+    drawCityWalls(ctx, cam, level, time);
+  } else {
+    drawMesas(ctx, cam, level, time);
+    drawFloor(ctx, cam, level, time);
+    drawWalls(ctx, cam, level, time);
+  }
 
   const objs = [];
   const nextId = state && state.nextRingId;

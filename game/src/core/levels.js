@@ -98,6 +98,39 @@ export const LEVELS = [
     goldChance: 0.12,
     speedSense: 1.25,
   },
+  {
+    id: 'city',
+    number: 4,
+    title: 'Mega City',
+    subtitle: 'Néon sur l\u2019avenue au crépuscule',
+    seed: 4404,
+    timeLimit: 100,
+    cruise: 54,
+    difficulty: 1.65,
+    theme: 'city',       // quartier de tours à la place du canyon (fusion khymera / vfpv)
+    noRiver: true,
+    sky: [
+      [0, '#070b1e'], [0.28, '#191a48'], [0.5, '#48225f'],
+      [0.68, '#9c3760'], [0.84, '#e86f4a'], [1, '#ffc06a'],
+    ],
+    fog: '#7a3a66',
+    haze: '#ff9a6a',
+    sun: { x: 0.72, y: 0.27, r: 0.07, core: '#fff1d0', halo: '#ff8a5c' },
+    rock: ['#121729', '#1a213c', '#232e50', '#2e3c66', '#3b4e80', '#4c6498', '#607fb4'],
+    rockLight: '#a6dcff',
+    rockDark: '#060912',
+    floor: ['#232a3c', '#161c2c', '#090d17'],
+    salt: '#3a4460',
+    saltShade: '#2a3248',
+    river: ['#0a1a33', '#1c3f66', '#55f0ff', '#e8ffff'],
+    ring: { body: '#0b2a4a', lit: '#55f0ff', spark: '#f0ffff', light: '#ff5fa8' },
+    stars: 1.25,
+    aurora: false,
+    goldChance: 0.13,
+    speedSense: 1.35,
+    win: '#ffd58a',      // fenêtres allumées (chaud)
+    win2: '#7fe8ff',     // néons froids
+  },
 ];
 
 export function levelAt(index) {

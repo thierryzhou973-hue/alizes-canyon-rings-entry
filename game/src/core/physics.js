@@ -5,7 +5,7 @@ import { clamp, lerp } from './mathx.js';
 import { LANE, RING_R } from './levels.js';
 import {
   BOOST_PER_GRAZE, BOOST_PER_RING, TIME_PER_GOLD, TIME_PER_HIT, TIME_PER_RING,
-  grazeScore, levelDistance, multiplier, ringScore,
+  grazeScore, levelDistance, multiplier, precisionBonus, ringScore,
 } from './scoring.js';
 
 export function createState(level, field) {
@@ -34,6 +34,7 @@ export function createState(level, field) {
     grazes: 0,
     misses: 0,
     hits: 0,
+    precision: 0,
     over: false,
     elapsed: 0,
     shake: 0,
@@ -110,7 +111,10 @@ export function step(s, input, dt, level, field) {
       ring.judged = true;
       ring.result = 'thread';
       const pts = ringScore(n.combo, gold);
-      n.score += pts;
+      const ratio = d / (ring.r * 0.90);
+      const extra = precisionBonus(pts, ratio);
+      n.precision += extra;
+      n.score += pts + extra;
       n.combo += 1;
       n.bestCombo = Math.max(n.bestCombo, n.combo);
       n.rings += 1;
@@ -118,7 +122,10 @@ export function step(s, input, dt, level, field) {
       n.timeLeft += gold ? TIME_PER_GOLD : TIME_PER_RING;
       n.boost = clamp(n.boost + BOOST_PER_RING, 0, 1);
       n.flash = 1;
-      ev.push({ type: 'thread', ring, points: pts, gold, x: ring.ox, y: ring.oy, z: ring.z, mult: multiplier(n.combo) });
+      ev.push({
+        type: 'thread', ring, points: pts, precision: extra, total: pts + extra, perfect: ratio < 0.22,
+        gold, x: ring.ox, y: ring.oy, z: ring.z, mult: multiplier(n.combo),
+      });
     } else if (d <= ring.r * 1.62) {
       ring.judged = true;
       ring.result = 'graze';

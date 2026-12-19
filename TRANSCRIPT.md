@@ -42,3 +42,13 @@ recognisable landmark terrain, deterministic seed, offline file://.
 ## v4.2 — N4020 lag (2026-12-19)
 - Profiled with ?perf=1: JS render ~3 ms, so the bottleneck is canvas raster. Added gfx/quality.js (3 tiers), dynamic internal resolution (1280x720 / 1024x576 / 640x360), auto tier controller on measured frame time, tier persistence, and targeted cuts per tier (bloom, grain, streaks, clouds, wall slices, ring ticks...).
 - Headless software Chromium w/ CPU throttle: x1 33.1→60.2 fps, x4 7.9→55.5 fps, x6 5.2→38.9 fps. Single-file game.html at file://, throttled x6: 44.8 fps auto-low. High-tier screenshots differ by ~1.3/255 mean (no visible regression); 22 tests pass; make.fun dossier 129 319 B text.
+
+
+## v5.0 — fusion avec les six jeux de vol de `depot-temporaire`
+- Source : `thierryzhou973-hue/depot-temporaire`, release `jeux-de-vol`, asset `Jeux-de-vol-6-projets.zip`
+  (téléchargé par l'API asset, le `browser_download_url` renvoyant « Not Found »).
+- Projets lus : valleyflight (SGI 1999, binaire), khymera-engine (C++17 Vulkan, MIT), skytail (TS, MIT),
+  drone-range (TS, AGPL-3.0), vfpv (Godot 4), webgl-flight-simulator (JS). Aucun code copié.
+- Idées adaptées : précision (Valley Flight) → `precisionBonus` ; 3 points de vue → touche V + cockpit ;
+  « Mega City maps » (Khymera) → niveau 4 `city` avec skyline et tours en slot de 15 unités.
+- Tests 24/24, captures Mega City, `game.html` reconstruit, par recalibrés, `docs/FUSION.md` rédigé.

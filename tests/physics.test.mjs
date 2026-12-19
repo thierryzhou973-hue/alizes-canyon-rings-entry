@@ -46,6 +46,33 @@ test('flying through the middle of a ring threads it', () => {
   assert.equal(state.combo, 1);
 });
 
+test('a thread near the centre pays a precision bonus, a rim thread does not', () => {
+  const level = LEVELS[0];
+  const runAt = (camY) => {
+    const field = { rings: [{ id: 0, z: 30, ox: 0, oy: 0, r: RING_R, gold: false, judged: false }], hazards: [] };
+    let state = createState(level, field);
+    state.speed = level.cruise;
+    state.camY = camY;
+    const events = [];
+    for (let i = 0; i < 240; i += 1) {
+      const res = step(state, { x: 0, y: 0, boost: false, brake: false }, DT, level, field);
+      state = res.state;
+      events.push(...res.events);
+    }
+    return { th: events.find((e) => e.type === 'thread'), state };
+  };
+  const centre = runAt(0);
+  assert.equal(centre.th.points, 100);
+  assert.equal(centre.th.precision, 50);
+  assert.equal(centre.th.total, 150);
+  assert.equal(centre.state.precision, 50);
+  assert.ok(centre.th.perfect);
+  const rim = runAt(RING_R * 0.78);
+  assert.ok(rim.th, 'expected a thread near the rim');
+  assert.ok(rim.th.precision < centre.th.precision, 'rim should pay less than centre');
+  assert.ok(!rim.th.perfect);
+});
+
 test('a ring just outside the hoop counts as a graze', () => {
   const level = LEVELS[0];
   const offset = RING_R * 1.2;

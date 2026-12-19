@@ -7,7 +7,7 @@ import { makeCamera, drawWorld, FOCAL } from './gfx/world.js';
 import { drawPlane, drawContrails } from './gfx/plane.js';
 import { Bloom, PostFX, Popups, Bursts } from './gfx/fx.js';
 import { drawHud } from './gfx/hud.js';
-import { drawTitle, drawSelect, drawPause, drawResults, computeResults } from './ui/screens.js';
+import { drawTitle, drawSelect, drawPause, drawResults, computeResults, selectLayout } from './ui/screens.js';
 import { AudioEngine } from './audio.js';
 import { Q, setTier } from './gfx/quality.js';
 
@@ -46,6 +46,7 @@ const app = {
   demoT: 0,
   tier: 2,
   quality: 'high',
+  view: 0, // 0 poursuite, 1 plan large, 2 cockpit (touche V — idée Valley Flight 2000)
 };
 
 // --- optional profiler (?perf=1): rolling per-section averages in window.__perf ------------
@@ -178,10 +179,11 @@ function syncCamera(dt, exact = false) {
   cam.camY = lerp(cam.camY, s.camY * 0.78, k);
   cam.pitch = lerp(cam.pitch, s.pitch, k);
   cam.roll = lerp(cam.roll, s.roll, k);
-  cam.hz = H * 0.455 + cam.pitch * 54 + cam.camY * 7;
+  cam.hz = H * (app.view === 2 ? 0.5 : 0.455) + cam.pitch * 54 + cam.camY * 7;
   // FOV kick: the world breathes wider while boosting, which is what sells the speed.
   const over = Math.max(0, s.speed / s.cruise - 1);
-  cam.focal = lerp(cam.focal, FOCAL * (1 - (s.boosting ? 0.115 : 0) - over * 0.055), k);
+  const vf = app.view === 1 ? 0.8 : app.view === 2 ? 1.22 : 1;
+  cam.focal = lerp(cam.focal, FOCAL * vf * (1 - (s.boosting ? 0.115 : 0) - over * 0.055), k);
   const sh = s.shake;
   cam.sx = noise1(app.time * 61.3) * 15 * sh + noise1(app.time * 23.1) * 5 * sh;
   cam.sy = noise1(app.time * 47.7) * 13 * sh;
@@ -213,7 +215,7 @@ function keyDown(e) {
       app.audio.ui(d > 0);
       resetDemo();
     }
-    if (k === '1' || k === '2' || k === '3') {
+    if (/^[1-9]$/.test(k) && Number(k) <= LEVELS.length) {
       app.levelIndex = Number(k) - 1;
       app.level = LEVELS[app.levelIndex];
       app.audio.ui(true);
@@ -225,8 +227,10 @@ function keyDown(e) {
     }
   } else if (app.screen === 'play') {
     if (k === 'Escape') { app.screen = 'pause'; app.audio.ui(false); }
+    else if (k === 'v' || k === 'V') cycleView();
   } else if (app.screen === 'pause') {
     if (k === 'Escape') { app.screen = 'play'; app.audio.ui(true); }
+    else if (k === 'v' || k === 'V') cycleView();
     else if (k === 'r' || k === 'R') startRun(app.levelIndex);
     else if (k === 'q' || k === 'Q') { app.screen = 'title'; resetDemo(); }
     else if (k === 'Enter') { app.screen = 'play'; }
@@ -259,11 +263,10 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (app.screen === 'select') {
     // click a card
-    const cw = 330, gap = 26;
-    const total = cw * 3 + gap * 2;
-    const x0 = (W - total) / 2;
-    const idx = clamp(Math.floor((p.x - x0) / (cw + gap)), 0, 2);
-    if (p.y > 226 && p.y < 226 + 292) {
+    const lay = selectLayout(W);
+    const rel = (p.x - lay.x0) % (lay.cw + lay.gap);
+    const idx = Math.floor((p.x - lay.x0) / (lay.cw + lay.gap));
+    if (p.x >= lay.x0 && idx >= 0 && idx < LEVELS.length && rel <= lay.cw && p.y > lay.y - 8 && p.y < lay.y + lay.ch) {
       if (idx === app.levelIndex) startRun(idx);
       else { app.levelIndex = idx; app.level = LEVELS[idx]; resetDemo(); app.audio.ui(true); }
       return;
@@ -400,7 +403,7 @@ function update(dt) {
 
   // contrails
   const planePos = planeScreen(cur);
-  if (Math.random() < 0.55) {
+  if (app.view !== 2 && Math.random() < 0.55) {
     app.contrails.push({
       x: planePos.x + (Math.random() - 0.5) * 40,
       y: planePos.y + 30,
@@ -428,11 +431,63 @@ function update(dt) {
 
 function planeScreen(s) {
   const rollPx = s.roll * 46;
+  if (app.view === 1) {
+    // Plan large : l'appareil est plus loin, plus petit, plus haut dans le cadre.
+    return {
+      x: W / 2 + rollPx * 0.8,
+      y: H * 0.645 - s.pitch * 26 + Math.sin(app.time * 2.1) * 1.2,
+      scale: 0.98,
+    };
+  }
   return {
     x: W / 2 + rollPx,
     y: H * 0.705 - s.pitch * 34 + Math.sin(app.time * 2.1) * 1.6,
     scale: 1.34,
   };
+}
+
+const VIEW_NAMES = ['Poursuite', 'Plan large', 'Cockpit'];
+
+function cycleView() {
+  app.view = (app.view + 1) % 3;
+  app.popups.add(VIEW_NAMES[app.view].toUpperCase(), W / 2, H * 0.2, {
+    color: '#eafffb', size: 18, weight: 800, life: 1.0,
+  });
+  app.audio.ui(true);
+}
+
+/** Cockpit view: canopy frame + reticle locked on the flight axis (Valley Flight 2000). */
+function drawCockpit(ctx, cam) {
+  const w = W, h = H;
+  ctx.save();
+  ctx.fillStyle = 'rgba(4,8,14,0.93)';
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(w, 0); ctx.lineTo(w, 50); ctx.lineTo(0, 50); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(0, 50); ctx.lineTo(120, 50); ctx.lineTo(44, h - 122); ctx.lineTo(0, h - 122); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(w, 50); ctx.lineTo(w - 120, 50); ctx.lineTo(w - 44, h - 122); ctx.lineTo(w, h - 122); ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(0, h - 122); ctx.lineTo(330, h - 98); ctx.lineTo(w / 2, h - 72);
+  ctx.lineTo(w - 330, h - 98); ctx.lineTo(w, h - 122); ctx.lineTo(w, h); ctx.lineTo(0, h);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(160,220,255,0.24)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(120, 50); ctx.lineTo(44, h - 122); ctx.lineTo(330, h - 98); ctx.lineTo(w / 2, h - 72);
+  ctx.lineTo(w - 330, h - 98); ctx.lineTo(w - 44, h - 122); ctx.lineTo(w - 120, 50);
+  ctx.stroke();
+  const cx = cam.W / 2 + cam.sx;
+  const cy = cam.hz + cam.sy;
+  ctx.strokeStyle = 'rgba(160,255,240,0.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(cx, cy, 20, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx - 36, cy); ctx.lineTo(cx - 13, cy);
+  ctx.moveTo(cx + 13, cy); ctx.lineTo(cx + 36, cy);
+  ctx.moveTo(cx, cy - 36); ctx.lineTo(cx, cy - 13);
+  ctx.moveTo(cx, cy + 13); ctx.lineTo(cx, cy + 36);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(160,255,240,0.9)';
+  ctx.beginPath(); ctx.arc(cx, cy, 2.4, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
 }
 
 function handleEvents(events) {
@@ -442,10 +497,12 @@ function handleEvents(events) {
     if (e.type === 'thread') {
       const px = W / 2 + (e.ring.ox - s.camX) * 30;
       const py = H * 0.46 - (e.ring.oy - s.camY) * 26;
-      app.popups.add(`+${e.points}`, px, py, {
+      const ptsTotal = e.total ?? e.points;
+      app.popups.add(`+${ptsTotal}`, px, py, {
         color: e.gold ? '#ffe89a' : '#eafffb', size: e.gold ? 34 : 26,
       });
       if (e.gold) app.popups.add('ANNEAU D\u2019OR', px, py - 34, { color: '#ffd45c', size: 15, weight: 800, life: 1.3 });
+      if (e.perfect) app.popups.add('PLEIN AXE', px, py - (e.gold ? 54 : 32), { color: '#9ff5e8', size: 14, weight: 800, life: 1.1 });
       app.audio.ring(e.gold);
       if (e.gold && navigator.vibrate) navigator.vibrate(14);
       s.shake = Math.min(1, s.shake + (e.gold ? 0.35 : 0.14));
@@ -550,7 +607,7 @@ function render() {
   ctx.restore();
   pt = pmark('bloom', pt);
 
-  if (app.screen !== 'title' && app.screen !== 'select') {
+  if (app.screen !== 'title' && app.screen !== 'select' && app.view !== 2) {
     const p = planeScreen(s);
     drawPlane(ctx, {
       x: p.x, y: p.y, scale: p.scale, roll: s.roll, pitch: s.pitch,
@@ -572,6 +629,7 @@ function render() {
 
   app.popups.draw(ctx);
   app.bursts.draw(ctx);
+  if (app.view === 2 && (app.screen === 'play' || app.screen === 'pause')) drawCockpit(ctx, cam);
   pt = pmark('fx', pt);
 
   if (app.screen === 'play' || app.screen === 'pause') {
@@ -655,6 +713,8 @@ function setupShots() {
   app.fade = 0;
   app.time = 11.4;
   const lvl = Number(params.get('level') || 0);
+  const viewParam = Number(params.get('view'));
+  if (viewParam === 1 || viewParam === 2) app.view = viewParam;
   if (shot === 'title') {
     resetDemo();
     simulate(app.demoState, app.demoField, 18);
@@ -672,18 +732,18 @@ function setupShots() {
     app.camera = makeCamera();
     syncCamera(1, true);
   } else if (shot === 'play') {
-    startRun(clamp(lvl, 0, 2), { simulateSeconds: 26, silent: true });
+    startRun(clamp(lvl, 0, LEVELS.length - 1), { simulateSeconds: 26, silent: true });
     app.camera = makeCamera();
     syncCamera(1, true);
   } else if (shot === 'bank') {
-    startRun(clamp(lvl, 0, 2), { simulateSeconds: 26, silent: true });
+    startRun(clamp(lvl, 0, LEVELS.length - 1), { simulateSeconds: 26, silent: true });
     app.state.roll = -0.58;
     app.camera = makeCamera();
     syncCamera(1, true);
     app.camera.roll = -0.58;
     app.camera.focal = FOCAL * 0.94;
   } else if (shot === 'ring') {
-    startRun(clamp(lvl, 0, 2), { silent: true });
+    startRun(clamp(lvl, 0, LEVELS.length - 1), { silent: true });
     simulate(app.state, app.field, 24);
     simulate(app.state, app.field, 90, (st) => {
       const r = nearestRing(app.field, st.dist, 60);
@@ -692,7 +752,7 @@ function setupShots() {
     app.camera = makeCamera();
     syncCamera(1, true);
   } else if (shot === 'end') {
-    startRun(clamp(lvl, 0, 2), { silent: true });
+    startRun(clamp(lvl, 0, LEVELS.length - 1), { silent: true });
     simulate(app.state, app.field, 140);
     app.state.over = true;
     app.results = computeResults(app, app.state);

@@ -1,5 +1,35 @@
 # ALIZÉS — changelog
 
+## v5.0 — 2026-12-20 · fusion avec les 6 jeux de vol de `depot-temporaire`
+
+« prend les fichiers dans le dépôt temporaire puis fusionne avec notre jeu ». Archive
+`Jeux-de-vol-6-projets.zip` (release `jeux-de-vol`, 82 352 945 octets) : `valleyflight`,
+`khymera-engine`, `skytail`, `drone-range`, `vfpv`, `webgl-flight-simulator`. **Aucun code tiers
+copié** — idées ré-implémentées dans notre moteur, crédits dans `docs/FUSION.md`.
+
+- **Niveau 4 — Mega City** (`levels.js`, `world.js`) : `theme: 'city'`, 100 s, croisière 54,
+  graine 4404, crépuscule néon, `noRiver`, sans rivière ; `drawSkyline` + `drawCityWalls` (tours
+  sur grille de 15 unités, fenêtres et enseignes selon `Q.tier`, balises en palier haut).
+- **Bonus de précision** (idée Valley Flight 2000) : `precisionBonus(base, ratio) =
+  round(base × 0,5 × clamp(1 − ratio/0,9, 0, 1))`, `ratio = d / (r × 0,90)`. Centre = **+50 %**
+  du score de base de l'anneau. `state.precision` cumulé ; événement `thread` enrichi
+  `{ points, precision, total, perfect }` (`perfect` si `ratio < 0,22`) ; popups `+total`,
+  « PLEIN AXE » ; ligne « Bonus de précision » dans les résultats.
+- **3 caméras — touche V** : 0 poursuite · 1 plan large (focale ×0,8) · 2 cockpit (focale ×1,22,
+  sans avion ni traînée, verrière + tableau de bord + réticule sur l'axe). En vol et en pause ;
+  `?view=1|2` pour les captures.
+- **Écran de sélection à 4 cartes** : `selectLayout(w)` exporté, partagé avec le clic ; touches
+  `1`–`4` ; campagne sur 4 descentes ; titre « Quatre descentes, une seule ligne de vol. »,
+  pastille `V caméra`, pied de page v5.0.
+- **Par recalibrés** : `PAR = [37000, 62000, 95000, 124000]`.
+- **Calibrage autopilote** : canyon 68 915 (61 anneaux) · salt 114 715 (85) · night 176 527 (128)
+  · city 230 303 (162), zéro frôle/raté/roche.
+- **Mesures Mega City** (`game.html`, `file://`, Chromium headless logiciel 1280×720, palier bas
+  auto) : ×1 60,3 fps · ×4 48,8 fps · ×6 33,0 fps.
+- **Tests** : 24/24 (`node --test`) ; `game.html` reconstruit (13 modules, 140 570 octets) et
+  vérifié sur `file://` : titre → sélection → Mega City → V ×3 → pause → résultats, zéro erreur.
+- Captures 3 et 4 refaites sur Mega City ; dossier make.fun OK (texte 137 881 B ≤ 163 840, 4 captures ≤ 140 168 B).
+
 ## v4.2 — 2026-12-19 · performances CPU faible (N4020)
 
 « sa lag beaucoup sur n4020 » → profilé puis optimisé le raster canvas (le coût JS n'était que 3 ms).

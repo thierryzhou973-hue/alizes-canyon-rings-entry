@@ -91,7 +91,7 @@ export function drawTitle(ctx, cam, app) {
     size: 15, weight: 700, color: 'rgba(255,255,255,0.62)', letter: 5.2,
   });
 
-  label(ctx, 'Trois descentes, une seule ligne de vol.', x, 388, {
+  label(ctx, 'Quatre descentes, une seule ligne de vol.', x, 388, {
     size: 21, weight: 500, color: 'rgba(255,255,255,0.86)',
   });
   label(ctx, 'Traverse les anneaux, enchaîne les frôlements, ne touche pas la roche.', x, 418, {
@@ -139,10 +139,21 @@ export function drawTitle(ctx, cam, app) {
   hx += keyCap(ctx, hx, h - 58, '← →', 'niveau') + 22;
   hx += keyCap(ctx, hx, h - 58, 'M', 'son') + 22;
   hx += keyCap(ctx, hx, h - 58, 'F', 'plein écran') + 22;
+  hx += keyCap(ctx, hx, h - 58, 'V', 'caméra') + 22;
 
-  label(ctx, 'v4.0 · 100 % hors-ligne · souris, clavier ou tactile', x, h - 24, {
+  label(ctx, 'v5.0 · 100 % hors-ligne · souris, clavier ou tactile', x, h - 24, {
     size: 11, weight: 500, color: 'rgba(255,255,255,0.3)',
   });
+}
+
+/** Card layout of the level select screen; shared with main.js for pointer hit-testing. */
+export function selectLayout(w) {
+  const n = LEVELS.length;
+  const gap = 18;
+  const ch = 292;
+  const cw = Math.min(330, Math.floor((w - 120 - gap * (n - 1)) / n));
+  const total = cw * n + gap * (n - 1);
+  return { cw, ch, gap, y: 226, x0: (w - total) / 2 };
 }
 
 export function drawSelect(ctx, cam, app) {
@@ -153,14 +164,12 @@ export function drawSelect(ctx, cam, app) {
   label(ctx, 'CHOISIS TA DESCENTE', 92, 126, {
     size: 12, weight: 800, color: 'rgba(255,255,255,0.5)', letter: 3.4,
   });
-  label(ctx, 'Trois terrains, trois vitesses.', 92, 176, {
+  label(ctx, 'Quatre terrains, quatre vitesses.', 92, 176, {
     size: 34, weight: 800, color: '#ffffff',
   });
 
-  const cw = 330, ch = 292, gap = 26;
-  const total = cw * 3 + gap * 2;
-  let x = (w - total) / 2;
-  const y = 226;
+  const { cw, ch, gap, y, x0 } = selectLayout(w);
+  let x = x0;
   for (let i = 0; i < LEVELS.length; i += 1) {
     const L = LEVELS[i];
     const on = i === app.levelIndex;
@@ -215,7 +224,7 @@ export function drawSelect(ctx, cam, app) {
     label(ctx, best ? `RECORD ${fmt(best)}` : 'AUCUN RECORD', x + 22, y + lift + 262, {
       size: 11, weight: 700, color: best ? GOLD : 'rgba(255,255,255,0.32)', letter: 1.4,
     });
-    label(ctx, on ? 'ENTRÉE POUR VOLER' : 'CLIC POUR CHOISIR', x + cw - 22, y + lift + 262, {
+    label(ctx, on ? 'ENTRÉE' : 'CLIC', x + cw - 22, y + lift + 262, {
       size: 11, weight: 700, align: 'right', color: on ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.3)', letter: 1.2,
     });
     x += cw + gap;
@@ -249,6 +258,7 @@ export function drawPause(ctx, cam, app) {
     ['ÉCHAP', 'reprendre'],
     ['R', 'recommencer'],
     ['Q', 'menu principal'],
+    ['V', ['caméra : poursuite', 'caméra : plan large', 'caméra : cockpit'][app.view || 0]],
     ['M', app.muted ? 'son coupé' : 'son actif'],
   ];
   items.forEach(([k, v], i) => {
@@ -323,17 +333,18 @@ export function drawResults(ctx, cam, app) {
     ['Frôlements', `${r.grazes}`, '#ffffff'],
     ['Anneaux ratés', `${r.misses}`, r.misses ? '#ff9a8f' : '#ffffff'],
     ['Roche touchée', `${r.hits}`, r.hits ? '#ff9a8f' : '#ffffff'],
+    ['Bonus de précision', `+${fmt(r.precision)}`, r.precision ? '#9ff5e8' : 'rgba(255,255,255,0.4)'],
     ['Bonus de chaîne', `+${fmt(r.bonus)}`, r.bonus >= 0 ? '#9ff5e8' : '#ff9a8f'],
   ];
   rows.forEach(([k, v, color], i) => {
-    const yy = py + 250 + i * 25;
+    const yy = py + 246 + i * 23;
     label(ctx, k, px + 300, yy, { size: 13, weight: 500, color: 'rgba(255,255,255,0.55)' });
     label(ctx, v, px + panelW - 44, yy, { size: 14, weight: 700, align: 'right', color });
   });
 
   // Footer
   const by = py + panelH - 74;
-  const label2 = app.campaignDone ? 'REJOUER LA CAMPAGNE' : (app.levelIndex < 2 ? 'DESCENTE SUIVANTE' : 'RECOMMENCER');
+  const label2 = app.campaignDone ? 'REJOUER LA CAMPAGNE' : (app.levelIndex < LEVELS.length - 1 ? 'DESCENTE SUIVANTE' : 'RECOMMENCER');
   const bw = pillButton(ctx, px + 44, by, `${label2} · ENTRÉE`, { size: 14, h: 44, fill: '#f2fffd' });
   pillButton(ctx, px + 44 + bw + 14, by, 'REJOUER · R', {
     size: 14, h: 44, fill: 'rgba(255,255,255,0.10)', color: '#ffffff', stroke: 'rgba(255,255,255,0.2)',
@@ -361,7 +372,7 @@ export function computeResults(app, state) {
   const score = Math.max(0, state.score + bonus);
   const par = parFor(app.levelIndex);
   return {
-    score, bonus, rank: rankFor(score, par),
+    score, bonus, rank: rankFor(score, par), precision: state.precision || 0,
     rings: state.rings, golds: state.golds, grazes: state.grazes, misses: state.misses, hits: state.hits,
   };
 }

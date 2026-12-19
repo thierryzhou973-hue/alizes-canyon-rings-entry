@@ -20,6 +20,13 @@ export function ringScore(combo, gold) {
   return (gold ? GOLD_POINTS : RING_POINTS) * multiplier(combo);
 }
 
+/** Valley Flight rule: the closer the crossing to the ring centre, the bigger the bonus.
+ *  ratio = distance to centre / (ring radius × 0.90), 0 at dead centre, 1 on the rim. Up to +50 %. */
+export function precisionBonus(base, ratio) {
+  const r = clamp(ratio, 0, 1);
+  return Math.round(base * 0.5 * clamp(1 - r / 0.9, 0, 1));
+}
+
 /** Points for a near-miss; it extends the chain without paying full price. */
 export function grazeScore(combo) {
   return GRAZE_POINTS * multiplier(combo);
@@ -35,7 +42,7 @@ export function rankFor(score, par) {
   return 'D';
 }
 
-export const PAR = [26000, 43000, 66000];
+export const PAR = [37000, 62000, 95000, 124000];
 
 export function parFor(levelIndex) {
   return PAR[clamp(levelIndex, 0, PAR.length - 1)];

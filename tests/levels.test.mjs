@@ -3,12 +3,24 @@ import assert from 'node:assert/strict';
 import {
   LEVELS, RING_R, LANE, createField, ensureField, pathAt, ringGap,
 } from '../game/src/core/levels.js';
-import { multiplier, rankFor, parFor, runBonus, ringScore } from '../game/src/core/scoring.js';
+import { multiplier, rankFor, parFor, runBonus, ringScore, PAR, precisionBonus } from '../game/src/core/scoring.js';
 
-test('three levels are defined and distinct', () => {
-  assert.equal(LEVELS.length, 3);
-  assert.deepEqual(LEVELS.map((l) => l.id), ['canyon', 'salt', 'night']);
-  assert.equal(new Set(LEVELS.map((l) => l.seed)).size, 3);
+test('every level has a par and precision pays more at the centre', () => {
+  assert.equal(PAR.length, LEVELS.length);
+  assert.ok(PAR.every((p) => p > 0));
+  assert.equal(precisionBonus(100, 0), 50);
+  assert.ok(precisionBonus(100, 0) > precisionBonus(100, 0.5));
+  assert.equal(precisionBonus(100, 0.9), 0);
+  assert.equal(precisionBonus(100, 1), 0);
+});
+
+test('four levels are defined and distinct', () => {
+  assert.equal(LEVELS.length, 4);
+  assert.deepEqual(LEVELS.map((l) => l.id), ['canyon', 'salt', 'night', 'city']);
+  assert.equal(new Set(LEVELS.map((l) => l.seed)).size, 4);
+  // Mega City is the city-theme level (towers instead of canyon walls)
+  assert.equal(LEVELS[3].theme, 'city');
+  assert.ok(LEVELS.slice(0, 3).every((l) => !l.theme));
 });
 
 test('field generation is deterministic for a seed', () => {
