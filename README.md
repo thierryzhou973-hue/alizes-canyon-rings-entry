@@ -11,7 +11,7 @@ Chase view over a red canyon, giant luminous bronze rings, a turquoise river, sa
 | | |
 |---|---|
 | **Aircraft +28 % wider** | 1.28× wingspan, wing roundels, rivets, nose chevron, wingtip lights, vortices at speed. |
-| **Giant luminous ring** | Ring radius 0.5 world units with a 160 000/d projection: a gate at 700 m is ~115 px across, and the ring you thread fills the screen. Bronze torus, lit band, specular arc, soft halo, 16 running lights, inward chevrons, distance plate. |
+| **Giant luminous ring** | Ring radius 0.5 world units with a 160 000/d projection: a gate at 700 m is ~114 px in radius (~228 px across), and the ring you thread fills the screen. Bronze torus, lit band, specular arc, soft halo, 16 running lights, inward chevrons, distance plate. |
 | **HUD readable at 25 %** | ALT / SPD / HDG blocks 300 × 112 with 66 px digits, auto-width score strip in 32 px (`SCORE 4200 · RINGS 4 · 63 s`), every line clipped-free. Checked on a 320 × 180 downscale. |
 | **Canyon / river / salt contrast** | Seven canyon strata with rim light, near-white salt plates with cracks, three-layer turquoise river (deep outline, body, pale core, animated glints, sparkles), 46 stars, lit sun halo. |
 | **Feel** | Boost vortices, ring flash `+1000 RING!`, turbulence shake on a miss, WebAudio blips (no files), touch steering, reticle and instrument panel kept alive. |
