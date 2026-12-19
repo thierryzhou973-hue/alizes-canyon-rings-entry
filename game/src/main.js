@@ -9,6 +9,7 @@ import { Bloom, PostFX, Popups, Bursts } from './gfx/fx.js';
 import { drawHud } from './gfx/hud.js';
 import { drawTitle, drawSelect, drawPause, drawResults, computeResults } from './ui/screens.js';
 import { AudioEngine } from './audio.js';
+import { Q, setTier } from './gfx/quality.js';
 
 const W = 1280;
 const H = 720;
@@ -43,9 +44,29 @@ const app = {
   frozen: false,
   endTimer: 0,
   demoT: 0,
+  tier: 2,
   quality: 'high',
-  stats: { frames: 0, slow: 0 },
 };
+
+// --- optional profiler (?perf=1): rolling per-section averages in window.__perf ------------
+const PERF = { on: false, acc: {}, frames: 0 };
+function pmark(name, t) {
+  if (!PERF.on) return 0;
+  const n = performance.now();
+  PERF.acc[name] = (PERF.acc[name] || 0) + (n - t);
+  return n;
+}
+function pflush() {
+  if (!PERF.on) return;
+  PERF.frames += 1;
+  if (PERF.frames >= 60) {
+    const out = { fps: +(1000 / ((PERF.acc.total || 1) / PERF.frames)).toFixed(1), quality: app.quality, scale: +renderScale.toFixed(2) };
+    for (const k in PERF.acc) out[k] = +(PERF.acc[k] / PERF.frames).toFixed(2);
+    window.__perf = out;
+    PERF.acc = {};
+    PERF.frames = 0;
+  }
+}
 
 function loadSettings() {
   try {
@@ -57,7 +78,7 @@ function loadSettings() {
 
 function saveSettings() {
   try {
-    localStorage.setItem('alizes.v4.settings', JSON.stringify({ muted: app.muted }));
+    localStorage.setItem('alizes.v4.settings', JSON.stringify({ muted: app.muted, tier: app.tier }));
   } catch { /* private mode */ }
 }
 
@@ -75,17 +96,34 @@ function saveBests() {
   } catch { /* private mode: records simply do not persist */ }
 }
 
-// --- canvas sizing ---------------------------------------------------------------
+// --- canvas sizing & quality tiers --------------------------------------------------
+// tier 0 = low, 1 = medium, 2 = high. Lower tiers paint fewer pixels (the backing store
+// is smaller than the CSS box and the browser upscales it) and skip optional passes.
+// The controller in frame() moves between tiers from measured frame time.
+const TIERS = ['low', 'medium', 'high'];
+const TIER_RES = [0.5, 0.78, 1];
+const TIER_DPR = [1, 1, 1.75];
+const TIER_BLOOM = [0.18, 0.2, 0.25];
 let renderScale = 1;
+let resOverride = 1; // test hook: ?res=0.5 forces an extra resolution multiplier
+
 function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, app.quality === 'low' ? 1 : 1.75);
-  renderScale = dpr;
-  canvas.width = Math.round(W * dpr);
-  canvas.height = Math.round(H * dpr);
+  const dpr = Math.min(window.devicePixelRatio || 1, TIER_DPR[app.tier]);
+  renderScale = dpr * TIER_RES[app.tier] * resOverride;
+  canvas.width = Math.max(2, Math.round(W * renderScale));
+  canvas.height = Math.max(2, Math.round(H * renderScale));
   const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
   canvas.style.width = `${Math.floor(W * scale)}px`;
   canvas.style.height = `${Math.floor(H * scale)}px`;
-  app.bloom = new Bloom(W, H, app.quality === 'low' ? 0.18 : 0.26);
+  app.bloom = new Bloom(W, H, TIER_BLOOM[app.tier]);
+  app.bloom.enabled = app.tier >= 1;
+}
+
+function applyTier() {
+  app.quality = TIERS[app.tier];
+  setTier(app.tier);
+  app.post.setQuality(app.quality);
+  resize();
 }
 window.addEventListener('resize', resize);
 
@@ -476,6 +514,9 @@ function render() {
   const cam = app.camera;
   const level = app.level;
   const s = app.state;
+  const pOn = PERF.on;
+  const pStart = pOn ? performance.now() : 0;
+  let pt = pStart;
   ctx.save();
   ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
 
@@ -487,32 +528,38 @@ function render() {
     return;
   }
 
-  app.bloom.begin();
+  if (app.bloom.enabled) app.bloom.begin();
   const nextRing = nearestRing(app.field, s.dist, 320);
   const view = { ...s, nextRingId: nextRing ? nextRing.id : -1 };
 
   // Bank the world with the aircraft: the horizon tilts into turns, the jet and the
   // HUD stay level. Overscan 1.16 covers the corners the rotation uncovers.
-  const bank = -cam.roll * 0.13;
+  // Lower tiers keep a smaller overscan (fewer pixels) and a gentler tilt to match it.
+  const tilt = Q.tier >= 2 ? 0.13 : 0.055;
+  const bank = -cam.roll * tilt;
+  const osc = Q.tier >= 2 ? 1.16 : 1.08;
   ctx.save();
   ctx.translate(W / 2, H / 2);
   ctx.rotate(bank);
-  ctx.scale(1.16, 1.16);
+  ctx.scale(osc, osc);
   ctx.translate(-W / 2, -H / 2);
-  drawWorld(ctx, cam, level, app.field, view, app.time, app.bloom.ctx);
+  drawWorld(ctx, cam, level, app.field, view, app.time, app.bloom.enabled ? app.bloom.ctx : null);
   if (app.screen !== 'title' && app.screen !== 'select') drawContrails(ctx, app.contrails);
+  pt = pmark('world', pt);
   app.bloom.composite(ctx, 0.5);
   ctx.restore();
+  pt = pmark('bloom', pt);
 
   if (app.screen !== 'title' && app.screen !== 'select') {
     const p = planeScreen(s);
     drawPlane(ctx, {
       x: p.x, y: p.y, scale: p.scale, roll: s.roll, pitch: s.pitch,
       speed: s.speed, cruise: s.cruise, boosting: s.boosting,
-      time: app.time, accent: level.ring.light, level, bloom: app.bloom.ctx,
+      time: app.time, accent: level.ring.light, level, bloom: app.bloom.enabled ? app.bloom.ctx : null,
       damage: s.hits > 0 ? Math.min(1, s.hits * 0.3) : 0,
     });
   }
+  pt = pmark('plane', pt);
 
   // speed streaks and atmosphere
   const speedFactor = clamp((s.speed / s.cruise - 0.55) * 1.15, 0, 1);
@@ -521,18 +568,22 @@ function render() {
   app.post.drawGrain(ctx, W, H, app.quality === 'low' ? 0 : 0.032);
   if (s.hitFlash > 0.01) app.post.drawHit(ctx, W, H, s.hitFlash);
   if (s.flash > 0.01) app.post.drawFlash(ctx, W, H, s.flash * 0.5, level.ring.spark);
+  pt = pmark('post', pt);
 
   app.popups.draw(ctx);
   app.bursts.draw(ctx);
+  pt = pmark('fx', pt);
 
   if (app.screen === 'play' || app.screen === 'pause') {
     drawHud(ctx, { state: s, level, cam, time: app.time });
   }
+  pt = pmark('hud', pt);
 
   if (app.screen === 'title') drawTitle(ctx, cam, app);
   else if (app.screen === 'select') drawSelect(ctx, cam, app);
   else if (app.screen === 'pause') drawPause(ctx, cam, app);
   else if (app.screen === 'results' && app.results) drawResults(ctx, cam, app);
+  pt = pmark('ui', pt);
 
   if (app.fade > 0.001) {
     ctx.fillStyle = `rgba(3,6,12,${clamp(app.fade, 0, 1)})`;
@@ -540,6 +591,41 @@ function render() {
   }
 
   ctx.restore();
+  if (pOn) { pmark('total', pStart); pflush(); }
+}
+
+// --- adaptive quality --------------------------------------------------------------
+// Measured frame time (EMA), not a guess: after a 12-frame warm-up a slow device drops
+// a tier (two if it is below ~18 fps); a tier is only regained after ~9 clean checks.
+const AUTO = { ema: 0, frames: 0, good: 0, cap: 2, manual: false };
+function setAutoTier(t, save = true) {
+  app.tier = t;
+  AUTO.frames = 0;
+  AUTO.ema = 0;
+  AUTO.good = 0;
+  applyTier();
+  if (save) saveSettings();
+}
+function autoQuality(rawDt) {
+  if (app.frozen || AUTO.manual) return;
+  if (!(rawDt > 0) || rawDt > 0.5) { AUTO.frames = 0; return; } // ignore tab switches
+  AUTO.ema = AUTO.ema ? AUTO.ema * 0.84 + rawDt * 0.16 : rawDt;
+  AUTO.frames += 1;
+  if (AUTO.frames < 12) return;
+  const ms = AUTO.ema * 1000;
+  if (ms <= 60 && AUTO.frames < 24) return;
+  AUTO.frames = 0;
+  if (ms > 24 && app.tier > 0) {            // under ~42 fps: drop
+    const drop = ms > 55 ? 2 : 1;
+    AUTO.cap = Math.max(0, app.tier - drop);
+    AUTO.good = 0;
+    setAutoTier(AUTO.cap);
+  } else if (ms < 18.5 && app.tier < AUTO.cap) {
+    AUTO.good += 1;
+    if (AUTO.good >= 9) setAutoTier(app.tier + 1);
+  } else {
+    AUTO.good = 0;
+  }
 }
 
 // --- loop ------------------------------------------------------------------------
@@ -548,24 +634,12 @@ function frame(now) {
   if (!last) last = now;
   let dt = (now - last) / 1000;
   last = now;
+  const rawDt = dt;
   dt = Math.min(dt, 0.05);
 
   if (app.fade > 0) app.fade = Math.max(0, app.fade - dt * 1.6);
 
-  // adaptive quality: if the machine struggles, drop the expensive passes
-  if (!app.frozen) {
-    app.stats.frames += 1;
-    if (dt > 0.0234) app.stats.slow += 1;
-    if (app.stats.frames > 90) {
-      if (app.stats.slow > app.stats.frames * 0.55 && app.quality === 'high') {
-        app.quality = 'low';
-        app.post.setQuality('low');
-        resize();
-      }
-      app.stats.frames = 0;
-      app.stats.slow = 0;
-    }
-  }
+  autoQuality(rawDt);
 
   update(dt);
   render();
@@ -634,12 +708,21 @@ function setupShots() {
 }
 
 function boot() {
+  const params = new URLSearchParams(location.search);
+  PERF.on = params.has('perf');
+  resOverride = clamp(Number(params.get('res')) || 1, 0.3, 1);
   const saved = loadSettings();
+  if (Number.isInteger(saved.tier)) app.tier = clamp(saved.tier, 0, 2);
+  const forced = params.get('quality');
+  if (forced && TIERS.includes(forced)) {
+    app.tier = TIERS.indexOf(forced);
+    AUTO.cap = app.tier;
+    AUTO.manual = true;
+  }
   app.muted = !!saved.muted;
   app.audio.setMuted(app.muted);
-  resize();
+  applyTier();
   app.fade = 0;
-  app.post.setQuality('high');
   app.level = LEVELS[app.levelIndex];
   resetDemo();
   if (!setupShots()) {

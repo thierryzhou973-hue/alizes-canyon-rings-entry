@@ -3,6 +3,7 @@
 import { clamp, lerp, mixHex, mulberry32, rgba, smoothstep, TAU } from '../core/mathx.js';
 import { RING_R, pathAt } from '../core/levels.js';
 import { glowDot, poly } from './draw.js';
+import { Q } from './quality.js';
 
 export const FLOOR = -1.95;
 export const FOCAL = 900;
@@ -130,9 +131,11 @@ function drawSky(ctx, cam, level, time) {
   halo.addColorStop(1, rgba(level.sun.halo, 0));
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  ctx.fillStyle = halo;
-  ctx.fillRect(sunX - sunR * 7, sunY - sunR * 7, sunR * 14, sunR * 14);
-  for (let i = 0; i < 9; i += 1) {
+  if (Q.tier > 0) {
+    ctx.fillStyle = halo;
+    ctx.fillRect(sunX - sunR * 7, sunY - sunR * 7, sunR * 14, sunR * 14);
+  }
+  for (let i = 0; Q.tier > 0 && i < (Q.tier >= 2 ? 9 : 5); i += 1) {
     const a = (i / 9) * TAU + time * 0.03;
     const len = sunR * (5 + 2.2 * Math.sin(i * 2.7 + time * 0.25));
     ctx.beginPath();
@@ -161,7 +164,9 @@ function drawSky(ctx, cam, level, time) {
   const sky = skyFor(level);
   if (sky.stars.length) {
     ctx.save();
-    for (const s of sky.stars) {
+    const starStep = Q.tier === 0 ? 3 : Q.tier === 1 ? 2 : 1;
+    for (let si = 0; si < sky.stars.length; si += starStep) {
+      const s = sky.stars[si];
       const a = s.a * (0.55 + 0.45 * Math.sin(time * 1.6 + s.ph));
       ctx.fillStyle = `rgba(226,244,255,${a * 0.9})`;
       ctx.beginPath();
@@ -172,7 +177,7 @@ function drawSky(ctx, cam, level, time) {
   }
 
   // Aurora for the night level: three slow ribbons.
-  if (level.aurora) {
+  if (level.aurora && Q.tier > 0) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (let band = 0; band < 3; band += 1) {
@@ -198,7 +203,7 @@ function drawSky(ctx, cam, level, time) {
 
   // Clouds: soft ellipse clusters drifting with the camera.
   ctx.save();
-  for (const c of sky.clouds) {
+  for (const c of (Q.tier > 0 ? sky.clouds : [])) {
     const drift = ((c.x - (cam.dist * 0.00035 * c.speed)) % 1 + 1) % 1;
     const x = drift * cam.W * 1.3 - cam.W * 0.15 + cam.sx * 0.2;
     const y = c.y * cam.hz + Math.sin(time * 0.2 + c.x * 9) * 3;
@@ -236,7 +241,9 @@ function drawMesas(ctx, cam, level, time) {
     { h: 0.07, a: 0.62, par: 0.62, seed: 93, step: 36 },
     { h: 0.055, a: 0.8, par: 0.8, seed: 131, step: 30 },
   ];
-  for (const L of layers) {
+  const layerCount = Q.tier === 0 ? 2 : Q.tier === 1 ? 3 : 4;
+  for (let li = 0; li < layerCount; li += 1) {
+    const L = layers[li];
     const rng = mulberry32(level.seed + L.seed);
     const pts = [];
     let x = -120;
@@ -288,13 +295,15 @@ function drawMesas(ctx, cam, level, time) {
 function depthSamples(cam) {
   const ds = [];
   let d = 1.6;
+  // Coarser slices on lower tiers: every quad costs a path + a fill in canvas 2D.
+  const k = Q.tier === 2 ? 1 : Q.tier === 1 ? 1.4 : 2.1;
   while (d < 520) {
     ds.push(d);
-    if (d < 14) d += 1.1;
-    else if (d < 46) d += 3.2;
-    else if (d < 140) d += 9;
-    else if (d < 300) d += 22;
-    else d += 55;
+    if (d < 14) d += 1.1 * k;
+    else if (d < 46) d += 3.2 * k;
+    else if (d < 140) d += 9 * k;
+    else if (d < 300) d += 22 * k;
+    else d += 55 * k;
   }
   return ds;
 }
@@ -331,9 +340,10 @@ function drawWalls(ctx, cam, level, time) {
     }
 
     // 2. Strata: each layer is filled on its own so the wall reads as rock, not paint.
-    for (let band = 0; band < BANDS.length - 1; band += 1) {
+    const bandStep = Q.tier === 0 ? 2 : 1;
+    for (let band = 0; band < BANDS.length - 1; band += bandStep) {
       const h0 = BANDS[band];
-      const h1 = BANDS[band + 1];
+      const h1 = BANDS[Math.min(band + bandStep, BANDS.length - 1)];
       for (let i = ds.length - 1; i > 0; i -= 1) {
         const d0 = ds[i], d1 = ds[i - 1];
         const z0 = cam.dist + d0, z1 = cam.dist + d1;
@@ -360,7 +370,7 @@ function drawWalls(ctx, cam, level, time) {
     }
 
     // 3. Erosion ribs: thin vertical shadows that stream past and sell the speed.
-    const step = 8;
+    const step = Q.tier === 0 ? 20 : Q.tier === 1 ? 12 : 8;
     const zStart = Math.ceil((cam.dist + 4) / step) * step;
     for (let z = zStart; z < cam.dist + 150; z += step) {
       const d = z - cam.dist;
@@ -413,6 +423,7 @@ function drawWalls(ctx, cam, level, time) {
       for (const p of crest) ctx.lineTo(p.x, p.y);
       for (const p of base) ctx.lineTo(p.x, p.y);
       ctx.closePath();
+      if (Q.tier > 0) {
       ctx.clip();
       const topY = Math.min(...crest.map((p) => p.y));
       const vg = ctx.createLinearGradient(0, topY, 0, topY + 430);
@@ -443,10 +454,11 @@ function drawWalls(ctx, cam, level, time) {
       sg.addColorStop(1, rgba(level.rockDark, 0));
       ctx.fillStyle = sg;
       ctx.fill();
+      } // end Q.tier > 0 volume block
 
       // cracks
       const crng = mulberry32(level.seed + (side > 0 ? 5 : 9));
-      for (let k = 0; k < 7; k += 1) {
+      for (let k = 0; k < (Q.tier === 0 ? 0 : Q.tier === 1 ? 3 : 7); k += 1) {
         const d = 14 + crng() * 120;
         const zz = cam.dist + d;
         const xi = side * (wallInset(level, zz, side) - 0.05);
@@ -474,7 +486,8 @@ function drawWalls(ctx, cam, level, time) {
  *  into the haze far away — a single polygon never loses that "light beam" look. */
 function drawRiver(ctx, cam, level, time) {
   const ds = [];
-  for (let d = 2; d < 340; d += d < 16 ? 1.2 : d < 50 ? 3 : d < 120 ? 8 : 22) ds.push(d);
+  const rk = Q.tier === 0 ? 1.8 : 1;
+  for (let d = 2; d < 340; d += (d < 16 ? 1.2 : d < 50 ? 3 : d < 120 ? 8 : 22) * rk) ds.push(d);
   const rows = [];
   for (const d of ds) {
     const z = cam.dist + d;
@@ -521,15 +534,17 @@ function drawRiver(ctx, cam, level, time) {
     ctx.fill();
 
     // sheen down the middle
-    ctx.globalCompositeOperation = 'lighter';
-    quad(inset(r0.l, r0.c, 0.55), inset(r0.r, r0.c, 0.55), inset(r1.r, r1.c, 0.55), inset(r1.l, r1.c, 0.55));
-    ctx.fillStyle = rgba(level.river[2], 0.12);
-    ctx.globalAlpha = a;
-    ctx.fill();
-    quad(inset(r0.l, r0.c, 0.22), inset(r0.r, r0.c, 0.22), inset(r1.r, r1.c, 0.22), inset(r1.l, r1.c, 0.22));
-    ctx.fillStyle = rgba(level.river[3], 0.16);
-    ctx.fill();
-    ctx.globalCompositeOperation = 'source-over';
+    if (Q.tier > 0) {
+      ctx.globalCompositeOperation = 'lighter';
+      quad(inset(r0.l, r0.c, 0.55), inset(r0.r, r0.c, 0.55), inset(r1.r, r1.c, 0.55), inset(r1.l, r1.c, 0.55));
+      ctx.fillStyle = rgba(level.river[2], 0.12);
+      ctx.globalAlpha = a;
+      ctx.fill();
+      quad(inset(r0.l, r0.c, 0.22), inset(r0.r, r0.c, 0.22), inset(r1.r, r1.c, 0.22), inset(r1.l, r1.c, 0.22));
+      ctx.fillStyle = rgba(level.river[3], 0.16);
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
   }
   ctx.globalAlpha = 1;
 
@@ -537,7 +552,8 @@ function drawRiver(ctx, cam, level, time) {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const srng = mulberry32(level.seed + 31);
-  for (let i = 0; i < 30; i += 1) {
+  const glints = Q.tier === 0 ? 0 : Q.tier === 1 ? 14 : 30;
+  for (let i = 0; i < glints; i += 1) {
     const phase = srng();
     const d = 12 + ((phase * 150 + time * (18 + phase * 26)) % 150);
     const z = cam.dist + d;
@@ -577,7 +593,7 @@ function drawFloor(ctx, cam, level, time) {
     const z0 = cam.dist + d0, z1 = cam.dist + d1;
     const halfW0 = wallInset(level, z0, 1) - 0.6;
     const halfW1 = wallInset(level, z1, 1) - 0.6;
-    const n = 5;
+    const n = Q.tier === 0 ? 3 : 5;
     for (let k = 0; k < n; k += 1) {
       const s0 = -1 + (2 * k) / n;
       const s1 = -1 + (2 * (k + 1)) / n;
@@ -600,7 +616,7 @@ function drawFloor(ctx, cam, level, time) {
   // Contour lines across the flats: cheap, and they sell forward speed better than
   // any amount of texture, because they converge on the vanishing point.
   ctx.save();
-  const contours = 16;
+  const contours = Q.tier === 0 ? 8 : 16;
   for (let i = 0; i < contours; i += 1) {
     const d = 6 + i * 9 + ((time * 26) % 9);
     const z = cam.dist + d;
@@ -623,7 +639,8 @@ function drawFloor(ctx, cam, level, time) {
   // Scattered outcrops give the flats a sense of scale and of speed.
   ctx.save();
   const orng = mulberry32(level.seed + 57);
-  for (let i = 0; i < 26; i += 1) {
+  const outcropCount = Q.tier === 0 ? 10 : Q.tier === 1 ? 18 : 26;
+  for (let i = 0; i < outcropCount; i += 1) {
     const phase = orng();
     const d = 12 + ((phase * 190 + (i * 17) % 40) % 190);
     const z = cam.dist + d;
@@ -653,6 +670,7 @@ function drawFloor(ctx, cam, level, time) {
   ctx.fillRect(-220, cam.H * 0.62, cam.W + 440, cam.H * 0.38 + 120);
 
   // Sun reflection column on the floor haze.
+  if (Q.tier > 0) {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const rx = cam.W * level.sun.x;
@@ -668,6 +686,7 @@ function drawFloor(ctx, cam, level, time) {
   ctx.closePath();
   ctx.fill();
   ctx.restore();
+  }
 }
 
 // --- hazards: rock spires and floating shards --------------------------------------
@@ -717,17 +736,19 @@ function drawRing(ctx, cam, level, ring, time, isNext, bloom) {
 
   // Outer halo, both on the scene and on the bloom buffer.
   const haloR = R * 2.05;
-  const halo = ctx.createRadialGradient(p.x, p.y, R * 0.65, p.x, p.y, haloR);
-  halo.addColorStop(0, rgba(pal.light, 0.20 * fade * pulse));
-  halo.addColorStop(0.45, rgba(pal.light, 0.08 * fade * pulse));
-  halo.addColorStop(1, rgba(pal.light, 0));
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.fillStyle = halo;
-  ctx.beginPath();
-  ctx.arc(p.x, p.y, haloR, 0, TAU);
-  ctx.fill();
-  ctx.restore();
+  if (Q.tier > 0 && p.d < 260) {
+    const halo = ctx.createRadialGradient(p.x, p.y, R * 0.65, p.x, p.y, haloR);
+    halo.addColorStop(0, rgba(pal.light, 0.20 * fade * pulse));
+    halo.addColorStop(0.45, rgba(pal.light, 0.08 * fade * pulse));
+    halo.addColorStop(1, rgba(pal.light, 0));
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, haloR, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
   if (bloom) {
     bloom.save();
     bloom.globalCompositeOperation = 'lighter';
@@ -771,7 +792,9 @@ function drawRing(ctx, cam, level, ring, time, isNext, bloom) {
   ctx.beginPath();
   ctx.arc(p.x, p.y, R * 0.9, 0, TAU);
   ctx.stroke();
-  const ticks = ring.gold ? 20 : 14;
+  const fullTicks = ring.gold ? 20 : 14;
+  // Far or low-tier rings keep a few lights: each one is a radial gradient fill.
+  const ticks = Q.tier === 0 ? 6 : Q.tier === 1 ? (p.d < 150 ? fullTicks : 8) : (p.d < 210 ? fullTicks : 8);
   for (let i = 0; i < ticks; i += 1) {
     const a = (i / ticks) * TAU + time * (ring.gold ? 1.1 : 0.6) + ring.id;
     const tx = p.x + Math.cos(a) * R * 0.925;

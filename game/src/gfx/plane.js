@@ -16,6 +16,8 @@ function mirrored(ctx, dir, draw) {
   ctx.restore();
 }
 
+import { Q } from './quality.js';
+
 export function drawPlane(ctx, opts) {
   const {
     x, y, scale = 1, roll = 0, pitch = 0, speed = 40, cruise = 40,
@@ -292,7 +294,7 @@ export function drawPlane(ctx, opts) {
   ctx.restore();
 
   // --- wingtip vapour ----------------------------------------------------------
-  if (sp > 1.12) {
+  if (sp > 1.12 && Q.tier > 0) {
     const a = clamp((sp - 1.12) * 1.7, 0, 0.5);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -314,7 +316,7 @@ export function drawPlane(ctx, opts) {
 }
 
 export function drawContrails(ctx, list) {
-  if (!list.length) return;
+  if (!list.length || Q.tier === 0) return;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (const c of list) {

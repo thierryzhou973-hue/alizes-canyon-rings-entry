@@ -3,6 +3,7 @@
 import { clamp, rgba, TAU } from '../core/mathx.js';
 import { label, measure, roundRect, tabular } from './draw.js';
 import { multiplier } from '../core/scoring.js';
+import { Q } from './quality.js';
 
 const PANEL = 'rgba(6,12,22,0.52)';
 const EDGE = 'rgba(255,255,255,0.10)';
@@ -19,6 +20,7 @@ function fmtTime(s) {
 }
 
 function scrims(ctx, w, h) {
+  if (Q.tier === 0) return;
   const top = ctx.createLinearGradient(0, 0, 0, 128);
   top.addColorStop(0, 'rgba(2,6,14,0.55)');
   top.addColorStop(1, 'rgba(2,6,14,0)');

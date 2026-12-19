@@ -4,6 +4,7 @@ import { clamp, rgba, TAU } from '../core/mathx.js';
 import { label, measure, roundRect } from '../gfx/draw.js';
 import { LEVELS } from '../core/levels.js';
 import { parFor, rankFor, runBonus } from '../core/scoring.js';
+import { Q } from '../gfx/quality.js';
 
 const GOLD = '#ffd45c';
 const RANK_COLOR = { S: '#ffd45c', A: '#2ff0e0', B: '#7fb8ff', C: '#c3d0dd', D: '#ff8f7a' };
@@ -79,7 +80,7 @@ export function drawTitle(ctx, cam, app) {
   ctx.letterSpacing = '6px';
   ctx.textBaseline = 'alphabetic';
   ctx.shadowColor = 'rgba(47,240,224,0.35)';
-  ctx.shadowBlur = 42;
+  ctx.shadowBlur = Q.tier === 0 ? 0 : 42;
   ctx.fillStyle = tg;
   ctx.fillText('ALIZÉS', x - 6, 296);
   ctx.restore();
@@ -287,7 +288,7 @@ export function drawResults(ctx, cam, app) {
   ctx.textAlign = 'center';
   ctx.font = '900 168px "Inter", system-ui, sans-serif';
   ctx.shadowColor = rgba(rk, 0.55);
-  ctx.shadowBlur = 46;
+  ctx.shadowBlur = Q.tier === 0 ? 0 : 46;
   ctx.fillStyle = rk;
   ctx.fillText(r.rank, px + 150, py + 262);
   ctx.restore();

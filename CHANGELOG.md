@@ -1,5 +1,25 @@
 # ALIZÉS — changelog
 
+## v4.2 — 2026-12-19 · performances CPU faible (N4020)
+
+« sa lag beaucoup sur n4020 » → profilé puis optimisé le raster canvas (le coût JS n'était que 3 ms).
+
+- **3 paliers de qualité + résolution dynamique** (`gfx/quality.js`, `main.js`) : haut 1280×720,
+  moyen 1024×576 (0,78×), bas **640×360** (0,5×), le canvas CSS étirant le tampon interne.
+- **Contrôleur auto** sur temps de frame mesuré (EMA, 12 frames de chauffe) : < ~42 fps → −1 palier
+  (−2 si < ~18 fps), remontée après 9 contrôles propres ; palier mémorisé (`alizes.v4.settings`).
+- **Coupes palier bas** : pas de bloom (composite plein écran), pas de grain 'overlay', pas de
+  streaks, vignette pré-cuite en tuile 160×90, pas de halo/rayons de soleil, pas de nuages, pas
+  d'aurore, tranches de profondeur ×2,1, bandes de strates ×2, nervures espacées, pas d'ombre
+  portée ni fissures, 2 couches de mesas, 3 colonnes de plaques, 8 contours, 10 affleurements,
+  anneaux lointains à 6 feux, overscan de roulis 1,08 (inclinaison 0,055).
+- **Palier moyen** : tranches ×1,4, 3 mesas, bloom 1 passe, pas de grain, moins de feux lointains.
+- **Diagnostics** : `?perf=1` (`window.__perf`), `?quality=low|medium|high`, `?res=0.6`.
+- **Mesures** (Chromium headless logiciel, 1280×720, bridage CPU) : ×1 haut 33,1 → bas 60,2 fps ;
+  ×4 7,9 → 55,5 fps ; ×6 5,2 → 38,9 fps (41,8 en jeu auto). Fichier unique `file://` : bridé ×6
+  → 44,8 fps en palier bas.
+- Tests 22/22 ; diff visuelle haute qualité ≈ 1,3/255 ; dossier make.fun texte 129 319 B ≤ 163 840.
+
 ## v4.1 — 2026-12-19
 
 « Encore meilleur » + « je veux sa marche dans un fichier game.html ».

@@ -1,4 +1,4 @@
-# ALIZÉS — Canyon of Rings · v4.1
+# ALIZÉS — Canyon of Rings · v4.2
 
 Original static flight game for the make.fun "Make the best flight game" competition — rebuilt from scratch in **v4.0** as a modular, perspective-projected arcade flyer.
 
@@ -30,6 +30,22 @@ Three descents, one flight line: a red canyon at dawn, a white salt mirror at no
 - **Settings survive reloads** (`localStorage` key `alizes.v4.settings`, only the mute flag for now) next to the existing records.
 - **Results card** now lists gold rings on their own row.
 
+## What v4.2 adds — playable on low-end CPUs (N4020 class)
+
+Measured in headless Chromium with CPU throttling (software raster), 1280 × 720 viewport:
+
+| throttle | high (before) | **low tier (now)** |
+|---|---|---|
+| ×1 | 33 fps | **60 fps** |
+| ×4 | 7.9 fps | **55.5 fps** |
+| ×6 | 5.2 fps | **38.9 fps** (41.8 in live play auto) |
+
+- **3 quality tiers + dynamic resolution.** The backing store is smaller than the CSS box and the browser upscales it: high 1280×720 (dpr ≤ 1.75), medium ~1000×562, low **640×360**. Lower tiers also skip the costly optional passes.
+- **Auto controller on measured frame time** (EMA): after a 12-frame warm-up a device under ~42 fps drops a tier (two if under ~18 fps); a tier is only regained after 9 clean checks. The chosen tier is remembered in `localStorage`.
+- **Low tier cuts:** no bloom buffer (no 'lighter' full-screen composite), no film grain ('overlay' full-screen), no speed streaks, baked vignette tile instead of a full-screen radial gradient, no sun halo/rays, no clouds, no aurora, fewer depth slices for walls/strata/ribs, no cast-shadow pass or cracks, 2 mesa layers, 3 floor plate columns, 8 contour lines, 10 outcrops, fewer ring ticks / no halo on far rings, gentler bank overscan (1.08 instead of 1.16).
+- **Medium tier cuts:** lighter reductions (depth slices ×1.4, 3 mesa layers, fewer ring ticks far away, single-pass bloom, no grain, baked vignette).
+- **Diagnostics:** `?perf=1` writes rolling per-section timings to `window.__perf`; `?quality=low|medium|high` forces a tier (disables auto); `?res=0.6` multiplies the internal resolution.
+
 ## Architecture
 
 ```
@@ -56,6 +72,9 @@ tools/
   build-single.mjs    bundles game/src into the standalone ../game.html
 game.html             built single-file game (file:// friendly)
 ```
+
+`gfx/quality.js` exports `Q.tier` (2 high / 1 medium / 0 low) read by the renderers; `main.js` owns the
+tier list, the resolution table and the auto controller.
 
 **Pure core.** `core/` holds no canvas and no clock: `step()` is a pure function returning a new state plus
 events, the ring field is a deterministic function of `(level, seed, z)`. The same seed always produces the

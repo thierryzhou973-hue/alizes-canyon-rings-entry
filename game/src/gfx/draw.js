@@ -1,5 +1,7 @@
 // Drawing primitives shared by every renderer: rounded rectangles, text with letter
 // spacing, cached gradients, soft glows. No game state in here.
+import { Q } from './quality.js';
+
 export const W = 1280;
 export const H = 720;
 
@@ -37,7 +39,7 @@ export function label(ctx, str, x, y, opts = {}) {
   ctx.textAlign = opts.align || 'left';
   ctx.textBaseline = opts.baseline || 'alphabetic';
   if (opts.letter) ctx.letterSpacing = `${opts.letter}px`;
-  if (opts.shadow) {
+  if (opts.shadow && Q.tier > 0) {
     ctx.shadowColor = opts.shadow;
     ctx.shadowBlur = opts.shadowBlur ?? 12;
     ctx.shadowOffsetY = opts.shadowY ?? 0;

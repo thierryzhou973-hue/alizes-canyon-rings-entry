@@ -38,3 +38,7 @@ recognisable landmark terrain, deterministic seed, offline file://.
 ## v4.1 — fichier unique + finitions (2026-12-19)
 - tools/build-single.mjs bundles game/src (12 modules) into root game.html (122 kB), classic script inlined — verified from file:// in headless Chromium: title → select → play → steer → results, no console error.
 - Horizon rolls with bank (overscan fills), boost FOV kick, gamepad + vibration, settings persistence, gold row in results; 22 unit tests pass; 4 screenshots regenerated; make.fun dossier text 123 666 B.
+
+## v4.2 — N4020 lag (2026-12-19)
+- Profiled with ?perf=1: JS render ~3 ms, so the bottleneck is canvas raster. Added gfx/quality.js (3 tiers), dynamic internal resolution (1280x720 / 1024x576 / 640x360), auto tier controller on measured frame time, tier persistence, and targeted cuts per tier (bloom, grain, streaks, clouds, wall slices, ring ticks...).
+- Headless software Chromium w/ CPU throttle: x1 33.1→60.2 fps, x4 7.9→55.5 fps, x6 5.2→38.9 fps. Single-file game.html at file://, throttled x6: 44.8 fps auto-low. High-tier screenshots differ by ~1.3/255 mean (no visible regression); 22 tests pass; make.fun dossier 129 319 B text.

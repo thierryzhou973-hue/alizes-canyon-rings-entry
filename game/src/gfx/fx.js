@@ -1,6 +1,7 @@
 // Post-processing and feedback: bloom buffer, speed streaks, vignette, film grain,
 // floating score popups. Everything degrades gracefully when quality is lowered.
 import { clamp, lerp, rgba, TAU } from '../core/mathx.js';
+import { Q } from './quality.js';
 
 export class Bloom {
   constructor(w, h, scale = 0.25) {
@@ -36,9 +37,11 @@ export class Bloom {
     ctx.globalAlpha = strength;
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.canvas, 0, 0, this.w, this.h);
-    // A second, offset pass fakes the blur a real bloom kernel would give.
-    ctx.globalAlpha = strength * 0.45;
-    ctx.drawImage(this.canvas, -3, -2, this.w + 6, this.h + 4);
+    // A second, offset pass fakes the blur a real bloom kernel would give (high tier only).
+    if (Q.tier >= 2) {
+      ctx.globalAlpha = strength * 0.45;
+      ctx.drawImage(this.canvas, -3, -2, this.w + 6, this.h + 4);
+    }
     ctx.restore();
   }
 }
@@ -85,7 +88,7 @@ export class PostFX {
     ctx.globalCompositeOperation = 'lighter';
     ctx.strokeStyle = `rgba(255,255,255,${0.055 * speedFactor * alpha})`;
     ctx.lineWidth = 1.4;
-    const n = 46;
+    const n = Q.tier >= 2 ? 46 : 20;
     for (let i = 0; i < n; i += 1) {
       const a = (i / n) * TAU + (i % 3) * 0.04;
       const r0 = 240 + ((i * 97 + this.t * 260 * speedFactor) % 620);
@@ -101,16 +104,23 @@ export class PostFX {
   drawVignette(ctx, w, h, strength = 1, tint = null) {
     if (this.quality === 'low') return;
     if (!this.vignette || this.vw !== w || this.vh !== h) {
-      const g = ctx.createRadialGradient(w / 2, h * 0.52, h * 0.28, w / 2, h * 0.52, h * 0.92);
+      // Bake the gradient into a 160x90 tile: stretching a small image is far cheaper
+      // on software rasterisers than evaluating a full-screen radial gradient per frame.
+      const c = document.createElement('canvas');
+      c.width = 160;
+      c.height = 90;
+      const g2 = c.getContext('2d');
+      const g = g2.createRadialGradient(80, 90 * 0.52, 90 * 0.28, 80, 90 * 0.52, 90 * 0.92);
       g.addColorStop(0, 'rgba(0,0,0,0)');
       g.addColorStop(0.72, 'rgba(0,0,0,0.18)');
       g.addColorStop(1, 'rgba(0,0,0,0.62)');
-      this.vignette = g;
+      g2.fillStyle = g;
+      g2.fillRect(0, 0, 160, 90);
+      this.vignette = c;
       this.vw = w;
       this.vh = h;
     }
-    ctx.fillStyle = this.vignette;
-    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(this.vignette, 0, 0, w, h);
     if (tint) {
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
@@ -122,7 +132,7 @@ export class PostFX {
   }
 
   drawGrain(ctx, w, h, alpha = 0.035) {
-    if (this.quality === 'low') return;
+    if (this.quality !== 'high') return;
     const p = ensureGrain(ctx);
     ctx.save();
     ctx.globalAlpha = alpha;

@@ -619,10 +619,26 @@ __exports.autopilot = autopilot;
 __exports.RING_R = RING_R;
 
 };
+// ── gfx/quality.js ──
+__defs["gfx/quality.js"] = function (__exports, __require) {
+// Shared quality tier for the renderers: 2 = high, 1 = medium, 0 = low.
+// main.js owns the adaptive controller (dynamic resolution + tier changes);
+// gfx modules only read Q.tier to skip optional, expensive detail.
+const Q = { tier: 2 };
+
+function setTier(t) {
+  Q.tier = t < 0 ? 0 : t > 2 ? 2 : t;
+}
+__exports.Q = Q;
+__exports.setTier = setTier;
+
+};
 // ── gfx/draw.js ──
 __defs["gfx/draw.js"] = function (__exports, __require) {
 // Drawing primitives shared by every renderer: rounded rectangles, text with letter
 // spacing, cached gradients, soft glows. No game state in here.
+const { Q } = __require("gfx/quality.js");
+
 const W = 1280;
 const H = 720;
 
@@ -660,7 +676,7 @@ function label(ctx, str, x, y, opts = {}) {
   ctx.textAlign = opts.align || 'left';
   ctx.textBaseline = opts.baseline || 'alphabetic';
   if (opts.letter) ctx.letterSpacing = `${opts.letter}px`;
-  if (opts.shadow) {
+  if (opts.shadow && Q.tier > 0) {
     ctx.shadowColor = opts.shadow;
     ctx.shadowBlur = opts.shadowBlur ?? 12;
     ctx.shadowOffsetY = opts.shadowY ?? 0;
@@ -725,6 +741,7 @@ __defs["gfx/world.js"] = function (__exports, __require) {
 const { clamp, lerp, mixHex, mulberry32, rgba, smoothstep, TAU } = __require("core/mathx.js");
 const { RING_R, pathAt } = __require("core/levels.js");
 const { glowDot, poly } = __require("gfx/draw.js");
+const { Q } = __require("gfx/quality.js");
 
 const FLOOR = -1.95;
 const FOCAL = 900;
@@ -852,9 +869,11 @@ function drawSky(ctx, cam, level, time) {
   halo.addColorStop(1, rgba(level.sun.halo, 0));
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  ctx.fillStyle = halo;
-  ctx.fillRect(sunX - sunR * 7, sunY - sunR * 7, sunR * 14, sunR * 14);
-  for (let i = 0; i < 9; i += 1) {
+  if (Q.tier > 0) {
+    ctx.fillStyle = halo;
+    ctx.fillRect(sunX - sunR * 7, sunY - sunR * 7, sunR * 14, sunR * 14);
+  }
+  for (let i = 0; Q.tier > 0 && i < (Q.tier >= 2 ? 9 : 5); i += 1) {
     const a = (i / 9) * TAU + time * 0.03;
     const len = sunR * (5 + 2.2 * Math.sin(i * 2.7 + time * 0.25));
     ctx.beginPath();
@@ -883,7 +902,9 @@ function drawSky(ctx, cam, level, time) {
   const sky = skyFor(level);
   if (sky.stars.length) {
     ctx.save();
-    for (const s of sky.stars) {
+    const starStep = Q.tier === 0 ? 3 : Q.tier === 1 ? 2 : 1;
+    for (let si = 0; si < sky.stars.length; si += starStep) {
+      const s = sky.stars[si];
       const a = s.a * (0.55 + 0.45 * Math.sin(time * 1.6 + s.ph));
       ctx.fillStyle = `rgba(226,244,255,${a * 0.9})`;
       ctx.beginPath();
@@ -894,7 +915,7 @@ function drawSky(ctx, cam, level, time) {
   }
 
   // Aurora for the night level: three slow ribbons.
-  if (level.aurora) {
+  if (level.aurora && Q.tier > 0) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (let band = 0; band < 3; band += 1) {
@@ -920,7 +941,7 @@ function drawSky(ctx, cam, level, time) {
 
   // Clouds: soft ellipse clusters drifting with the camera.
   ctx.save();
-  for (const c of sky.clouds) {
+  for (const c of (Q.tier > 0 ? sky.clouds : [])) {
     const drift = ((c.x - (cam.dist * 0.00035 * c.speed)) % 1 + 1) % 1;
     const x = drift * cam.W * 1.3 - cam.W * 0.15 + cam.sx * 0.2;
     const y = c.y * cam.hz + Math.sin(time * 0.2 + c.x * 9) * 3;
@@ -958,7 +979,9 @@ function drawMesas(ctx, cam, level, time) {
     { h: 0.07, a: 0.62, par: 0.62, seed: 93, step: 36 },
     { h: 0.055, a: 0.8, par: 0.8, seed: 131, step: 30 },
   ];
-  for (const L of layers) {
+  const layerCount = Q.tier === 0 ? 2 : Q.tier === 1 ? 3 : 4;
+  for (let li = 0; li < layerCount; li += 1) {
+    const L = layers[li];
     const rng = mulberry32(level.seed + L.seed);
     const pts = [];
     let x = -120;
@@ -1010,13 +1033,15 @@ function drawMesas(ctx, cam, level, time) {
 function depthSamples(cam) {
   const ds = [];
   let d = 1.6;
+  // Coarser slices on lower tiers: every quad costs a path + a fill in canvas 2D.
+  const k = Q.tier === 2 ? 1 : Q.tier === 1 ? 1.4 : 2.1;
   while (d < 520) {
     ds.push(d);
-    if (d < 14) d += 1.1;
-    else if (d < 46) d += 3.2;
-    else if (d < 140) d += 9;
-    else if (d < 300) d += 22;
-    else d += 55;
+    if (d < 14) d += 1.1 * k;
+    else if (d < 46) d += 3.2 * k;
+    else if (d < 140) d += 9 * k;
+    else if (d < 300) d += 22 * k;
+    else d += 55 * k;
   }
   return ds;
 }
@@ -1053,9 +1078,10 @@ function drawWalls(ctx, cam, level, time) {
     }
 
     // 2. Strata: each layer is filled on its own so the wall reads as rock, not paint.
-    for (let band = 0; band < BANDS.length - 1; band += 1) {
+    const bandStep = Q.tier === 0 ? 2 : 1;
+    for (let band = 0; band < BANDS.length - 1; band += bandStep) {
       const h0 = BANDS[band];
-      const h1 = BANDS[band + 1];
+      const h1 = BANDS[Math.min(band + bandStep, BANDS.length - 1)];
       for (let i = ds.length - 1; i > 0; i -= 1) {
         const d0 = ds[i], d1 = ds[i - 1];
         const z0 = cam.dist + d0, z1 = cam.dist + d1;
@@ -1082,7 +1108,7 @@ function drawWalls(ctx, cam, level, time) {
     }
 
     // 3. Erosion ribs: thin vertical shadows that stream past and sell the speed.
-    const step = 8;
+    const step = Q.tier === 0 ? 20 : Q.tier === 1 ? 12 : 8;
     const zStart = Math.ceil((cam.dist + 4) / step) * step;
     for (let z = zStart; z < cam.dist + 150; z += step) {
       const d = z - cam.dist;
@@ -1135,6 +1161,7 @@ function drawWalls(ctx, cam, level, time) {
       for (const p of crest) ctx.lineTo(p.x, p.y);
       for (const p of base) ctx.lineTo(p.x, p.y);
       ctx.closePath();
+      if (Q.tier > 0) {
       ctx.clip();
       const topY = Math.min(...crest.map((p) => p.y));
       const vg = ctx.createLinearGradient(0, topY, 0, topY + 430);
@@ -1165,10 +1192,11 @@ function drawWalls(ctx, cam, level, time) {
       sg.addColorStop(1, rgba(level.rockDark, 0));
       ctx.fillStyle = sg;
       ctx.fill();
+      } // end Q.tier > 0 volume block
 
       // cracks
       const crng = mulberry32(level.seed + (side > 0 ? 5 : 9));
-      for (let k = 0; k < 7; k += 1) {
+      for (let k = 0; k < (Q.tier === 0 ? 0 : Q.tier === 1 ? 3 : 7); k += 1) {
         const d = 14 + crng() * 120;
         const zz = cam.dist + d;
         const xi = side * (wallInset(level, zz, side) - 0.05);
@@ -1196,7 +1224,8 @@ function drawWalls(ctx, cam, level, time) {
  *  into the haze far away — a single polygon never loses that "light beam" look. */
 function drawRiver(ctx, cam, level, time) {
   const ds = [];
-  for (let d = 2; d < 340; d += d < 16 ? 1.2 : d < 50 ? 3 : d < 120 ? 8 : 22) ds.push(d);
+  const rk = Q.tier === 0 ? 1.8 : 1;
+  for (let d = 2; d < 340; d += (d < 16 ? 1.2 : d < 50 ? 3 : d < 120 ? 8 : 22) * rk) ds.push(d);
   const rows = [];
   for (const d of ds) {
     const z = cam.dist + d;
@@ -1243,15 +1272,17 @@ function drawRiver(ctx, cam, level, time) {
     ctx.fill();
 
     // sheen down the middle
-    ctx.globalCompositeOperation = 'lighter';
-    quad(inset(r0.l, r0.c, 0.55), inset(r0.r, r0.c, 0.55), inset(r1.r, r1.c, 0.55), inset(r1.l, r1.c, 0.55));
-    ctx.fillStyle = rgba(level.river[2], 0.12);
-    ctx.globalAlpha = a;
-    ctx.fill();
-    quad(inset(r0.l, r0.c, 0.22), inset(r0.r, r0.c, 0.22), inset(r1.r, r1.c, 0.22), inset(r1.l, r1.c, 0.22));
-    ctx.fillStyle = rgba(level.river[3], 0.16);
-    ctx.fill();
-    ctx.globalCompositeOperation = 'source-over';
+    if (Q.tier > 0) {
+      ctx.globalCompositeOperation = 'lighter';
+      quad(inset(r0.l, r0.c, 0.55), inset(r0.r, r0.c, 0.55), inset(r1.r, r1.c, 0.55), inset(r1.l, r1.c, 0.55));
+      ctx.fillStyle = rgba(level.river[2], 0.12);
+      ctx.globalAlpha = a;
+      ctx.fill();
+      quad(inset(r0.l, r0.c, 0.22), inset(r0.r, r0.c, 0.22), inset(r1.r, r1.c, 0.22), inset(r1.l, r1.c, 0.22));
+      ctx.fillStyle = rgba(level.river[3], 0.16);
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
   }
   ctx.globalAlpha = 1;
 
@@ -1259,7 +1290,8 @@ function drawRiver(ctx, cam, level, time) {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const srng = mulberry32(level.seed + 31);
-  for (let i = 0; i < 30; i += 1) {
+  const glints = Q.tier === 0 ? 0 : Q.tier === 1 ? 14 : 30;
+  for (let i = 0; i < glints; i += 1) {
     const phase = srng();
     const d = 12 + ((phase * 150 + time * (18 + phase * 26)) % 150);
     const z = cam.dist + d;
@@ -1299,7 +1331,7 @@ function drawFloor(ctx, cam, level, time) {
     const z0 = cam.dist + d0, z1 = cam.dist + d1;
     const halfW0 = wallInset(level, z0, 1) - 0.6;
     const halfW1 = wallInset(level, z1, 1) - 0.6;
-    const n = 5;
+    const n = Q.tier === 0 ? 3 : 5;
     for (let k = 0; k < n; k += 1) {
       const s0 = -1 + (2 * k) / n;
       const s1 = -1 + (2 * (k + 1)) / n;
@@ -1322,7 +1354,7 @@ function drawFloor(ctx, cam, level, time) {
   // Contour lines across the flats: cheap, and they sell forward speed better than
   // any amount of texture, because they converge on the vanishing point.
   ctx.save();
-  const contours = 16;
+  const contours = Q.tier === 0 ? 8 : 16;
   for (let i = 0; i < contours; i += 1) {
     const d = 6 + i * 9 + ((time * 26) % 9);
     const z = cam.dist + d;
@@ -1345,7 +1377,8 @@ function drawFloor(ctx, cam, level, time) {
   // Scattered outcrops give the flats a sense of scale and of speed.
   ctx.save();
   const orng = mulberry32(level.seed + 57);
-  for (let i = 0; i < 26; i += 1) {
+  const outcropCount = Q.tier === 0 ? 10 : Q.tier === 1 ? 18 : 26;
+  for (let i = 0; i < outcropCount; i += 1) {
     const phase = orng();
     const d = 12 + ((phase * 190 + (i * 17) % 40) % 190);
     const z = cam.dist + d;
@@ -1375,6 +1408,7 @@ function drawFloor(ctx, cam, level, time) {
   ctx.fillRect(-220, cam.H * 0.62, cam.W + 440, cam.H * 0.38 + 120);
 
   // Sun reflection column on the floor haze.
+  if (Q.tier > 0) {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const rx = cam.W * level.sun.x;
@@ -1390,6 +1424,7 @@ function drawFloor(ctx, cam, level, time) {
   ctx.closePath();
   ctx.fill();
   ctx.restore();
+  }
 }
 
 // --- hazards: rock spires and floating shards --------------------------------------
@@ -1439,17 +1474,19 @@ function drawRing(ctx, cam, level, ring, time, isNext, bloom) {
 
   // Outer halo, both on the scene and on the bloom buffer.
   const haloR = R * 2.05;
-  const halo = ctx.createRadialGradient(p.x, p.y, R * 0.65, p.x, p.y, haloR);
-  halo.addColorStop(0, rgba(pal.light, 0.20 * fade * pulse));
-  halo.addColorStop(0.45, rgba(pal.light, 0.08 * fade * pulse));
-  halo.addColorStop(1, rgba(pal.light, 0));
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.fillStyle = halo;
-  ctx.beginPath();
-  ctx.arc(p.x, p.y, haloR, 0, TAU);
-  ctx.fill();
-  ctx.restore();
+  if (Q.tier > 0 && p.d < 260) {
+    const halo = ctx.createRadialGradient(p.x, p.y, R * 0.65, p.x, p.y, haloR);
+    halo.addColorStop(0, rgba(pal.light, 0.20 * fade * pulse));
+    halo.addColorStop(0.45, rgba(pal.light, 0.08 * fade * pulse));
+    halo.addColorStop(1, rgba(pal.light, 0));
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, haloR, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
   if (bloom) {
     bloom.save();
     bloom.globalCompositeOperation = 'lighter';
@@ -1493,7 +1530,9 @@ function drawRing(ctx, cam, level, ring, time, isNext, bloom) {
   ctx.beginPath();
   ctx.arc(p.x, p.y, R * 0.9, 0, TAU);
   ctx.stroke();
-  const ticks = ring.gold ? 20 : 14;
+  const fullTicks = ring.gold ? 20 : 14;
+  // Far or low-tier rings keep a few lights: each one is a radial gradient fill.
+  const ticks = Q.tier === 0 ? 6 : Q.tier === 1 ? (p.d < 150 ? fullTicks : 8) : (p.d < 210 ? fullTicks : 8);
   for (let i = 0; i < ticks; i += 1) {
     const a = (i / ticks) * TAU + time * (ring.gold ? 1.1 : 0.6) + ring.id;
     const tx = p.x + Math.cos(a) * R * 0.925;
@@ -1590,6 +1629,8 @@ function mirrored(ctx, dir, draw) {
   draw();
   ctx.restore();
 }
+
+const { Q } = __require("gfx/quality.js");
 
 function drawPlane(ctx, opts) {
   const {
@@ -1867,7 +1908,7 @@ function drawPlane(ctx, opts) {
   ctx.restore();
 
   // --- wingtip vapour ----------------------------------------------------------
-  if (sp > 1.12) {
+  if (sp > 1.12 && Q.tier > 0) {
     const a = clamp((sp - 1.12) * 1.7, 0, 0.5);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -1889,7 +1930,7 @@ function drawPlane(ctx, opts) {
 }
 
 function drawContrails(ctx, list) {
-  if (!list.length) return;
+  if (!list.length || Q.tier === 0) return;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (const c of list) {
@@ -1926,6 +1967,7 @@ __defs["gfx/fx.js"] = function (__exports, __require) {
 // Post-processing and feedback: bloom buffer, speed streaks, vignette, film grain,
 // floating score popups. Everything degrades gracefully when quality is lowered.
 const { clamp, lerp, rgba, TAU } = __require("core/mathx.js");
+const { Q } = __require("gfx/quality.js");
 
 class Bloom {
   constructor(w, h, scale = 0.25) {
@@ -1961,9 +2003,11 @@ class Bloom {
     ctx.globalAlpha = strength;
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.canvas, 0, 0, this.w, this.h);
-    // A second, offset pass fakes the blur a real bloom kernel would give.
-    ctx.globalAlpha = strength * 0.45;
-    ctx.drawImage(this.canvas, -3, -2, this.w + 6, this.h + 4);
+    // A second, offset pass fakes the blur a real bloom kernel would give (high tier only).
+    if (Q.tier >= 2) {
+      ctx.globalAlpha = strength * 0.45;
+      ctx.drawImage(this.canvas, -3, -2, this.w + 6, this.h + 4);
+    }
     ctx.restore();
   }
 }
@@ -2010,7 +2054,7 @@ class PostFX {
     ctx.globalCompositeOperation = 'lighter';
     ctx.strokeStyle = `rgba(255,255,255,${0.055 * speedFactor * alpha})`;
     ctx.lineWidth = 1.4;
-    const n = 46;
+    const n = Q.tier >= 2 ? 46 : 20;
     for (let i = 0; i < n; i += 1) {
       const a = (i / n) * TAU + (i % 3) * 0.04;
       const r0 = 240 + ((i * 97 + this.t * 260 * speedFactor) % 620);
@@ -2026,16 +2070,23 @@ class PostFX {
   drawVignette(ctx, w, h, strength = 1, tint = null) {
     if (this.quality === 'low') return;
     if (!this.vignette || this.vw !== w || this.vh !== h) {
-      const g = ctx.createRadialGradient(w / 2, h * 0.52, h * 0.28, w / 2, h * 0.52, h * 0.92);
+      // Bake the gradient into a 160x90 tile: stretching a small image is far cheaper
+      // on software rasterisers than evaluating a full-screen radial gradient per frame.
+      const c = document.createElement('canvas');
+      c.width = 160;
+      c.height = 90;
+      const g2 = c.getContext('2d');
+      const g = g2.createRadialGradient(80, 90 * 0.52, 90 * 0.28, 80, 90 * 0.52, 90 * 0.92);
       g.addColorStop(0, 'rgba(0,0,0,0)');
       g.addColorStop(0.72, 'rgba(0,0,0,0.18)');
       g.addColorStop(1, 'rgba(0,0,0,0.62)');
-      this.vignette = g;
+      g2.fillStyle = g;
+      g2.fillRect(0, 0, 160, 90);
+      this.vignette = c;
       this.vw = w;
       this.vh = h;
     }
-    ctx.fillStyle = this.vignette;
-    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(this.vignette, 0, 0, w, h);
     if (tint) {
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
@@ -2047,7 +2098,7 @@ class PostFX {
   }
 
   drawGrain(ctx, w, h, alpha = 0.035) {
-    if (this.quality === 'low') return;
+    if (this.quality !== 'high') return;
     const p = ensureGrain(ctx);
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -2222,6 +2273,7 @@ __defs["gfx/hud.js"] = function (__exports, __require) {
 const { clamp, rgba, TAU } = __require("core/mathx.js");
 const { label, measure, roundRect, tabular } = __require("gfx/draw.js");
 const { multiplier } = __require("core/scoring.js");
+const { Q } = __require("gfx/quality.js");
 
 const PANEL = 'rgba(6,12,22,0.52)';
 const EDGE = 'rgba(255,255,255,0.10)';
@@ -2238,6 +2290,7 @@ function fmtTime(s) {
 }
 
 function scrims(ctx, w, h) {
+  if (Q.tier === 0) return;
   const top = ctx.createLinearGradient(0, 0, 0, 128);
   top.addColorStop(0, 'rgba(2,6,14,0.55)');
   top.addColorStop(1, 'rgba(2,6,14,0)');
@@ -2469,6 +2522,7 @@ const { clamp, rgba, TAU } = __require("core/mathx.js");
 const { label, measure, roundRect } = __require("gfx/draw.js");
 const { LEVELS } = __require("core/levels.js");
 const { parFor, rankFor, runBonus } = __require("core/scoring.js");
+const { Q } = __require("gfx/quality.js");
 
 const GOLD = '#ffd45c';
 const RANK_COLOR = { S: '#ffd45c', A: '#2ff0e0', B: '#7fb8ff', C: '#c3d0dd', D: '#ff8f7a' };
@@ -2544,7 +2598,7 @@ function drawTitle(ctx, cam, app) {
   ctx.letterSpacing = '6px';
   ctx.textBaseline = 'alphabetic';
   ctx.shadowColor = 'rgba(47,240,224,0.35)';
-  ctx.shadowBlur = 42;
+  ctx.shadowBlur = Q.tier === 0 ? 0 : 42;
   ctx.fillStyle = tg;
   ctx.fillText('ALIZÉS', x - 6, 296);
   ctx.restore();
@@ -2752,7 +2806,7 @@ function drawResults(ctx, cam, app) {
   ctx.textAlign = 'center';
   ctx.font = '900 168px "Inter", system-ui, sans-serif';
   ctx.shadowColor = rgba(rk, 0.55);
-  ctx.shadowBlur = 46;
+  ctx.shadowBlur = Q.tier === 0 ? 0 : 46;
   ctx.fillStyle = rk;
   ctx.fillText(r.rank, px + 150, py + 262);
   ctx.restore();
@@ -3026,6 +3080,7 @@ const { Bloom, PostFX, Popups, Bursts } = __require("gfx/fx.js");
 const { drawHud } = __require("gfx/hud.js");
 const { drawTitle, drawSelect, drawPause, drawResults, computeResults } = __require("ui/screens.js");
 const { AudioEngine } = __require("audio.js");
+const { Q, setTier } = __require("gfx/quality.js");
 
 const W = 1280;
 const H = 720;
@@ -3060,9 +3115,29 @@ const app = {
   frozen: false,
   endTimer: 0,
   demoT: 0,
+  tier: 2,
   quality: 'high',
-  stats: { frames: 0, slow: 0 },
 };
+
+// --- optional profiler (?perf=1): rolling per-section averages in window.__perf ------------
+const PERF = { on: false, acc: {}, frames: 0 };
+function pmark(name, t) {
+  if (!PERF.on) return 0;
+  const n = performance.now();
+  PERF.acc[name] = (PERF.acc[name] || 0) + (n - t);
+  return n;
+}
+function pflush() {
+  if (!PERF.on) return;
+  PERF.frames += 1;
+  if (PERF.frames >= 60) {
+    const out = { fps: +(1000 / ((PERF.acc.total || 1) / PERF.frames)).toFixed(1), quality: app.quality, scale: +renderScale.toFixed(2) };
+    for (const k in PERF.acc) out[k] = +(PERF.acc[k] / PERF.frames).toFixed(2);
+    window.__perf = out;
+    PERF.acc = {};
+    PERF.frames = 0;
+  }
+}
 
 function loadSettings() {
   try {
@@ -3074,7 +3149,7 @@ function loadSettings() {
 
 function saveSettings() {
   try {
-    localStorage.setItem('alizes.v4.settings', JSON.stringify({ muted: app.muted }));
+    localStorage.setItem('alizes.v4.settings', JSON.stringify({ muted: app.muted, tier: app.tier }));
   } catch { /* private mode */ }
 }
 
@@ -3092,17 +3167,34 @@ function saveBests() {
   } catch { /* private mode: records simply do not persist */ }
 }
 
-// --- canvas sizing ---------------------------------------------------------------
+// --- canvas sizing & quality tiers --------------------------------------------------
+// tier 0 = low, 1 = medium, 2 = high. Lower tiers paint fewer pixels (the backing store
+// is smaller than the CSS box and the browser upscales it) and skip optional passes.
+// The controller in frame() moves between tiers from measured frame time.
+const TIERS = ['low', 'medium', 'high'];
+const TIER_RES = [0.5, 0.78, 1];
+const TIER_DPR = [1, 1, 1.75];
+const TIER_BLOOM = [0.18, 0.2, 0.25];
 let renderScale = 1;
+let resOverride = 1; // test hook: ?res=0.5 forces an extra resolution multiplier
+
 function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, app.quality === 'low' ? 1 : 1.75);
-  renderScale = dpr;
-  canvas.width = Math.round(W * dpr);
-  canvas.height = Math.round(H * dpr);
+  const dpr = Math.min(window.devicePixelRatio || 1, TIER_DPR[app.tier]);
+  renderScale = dpr * TIER_RES[app.tier] * resOverride;
+  canvas.width = Math.max(2, Math.round(W * renderScale));
+  canvas.height = Math.max(2, Math.round(H * renderScale));
   const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
   canvas.style.width = `${Math.floor(W * scale)}px`;
   canvas.style.height = `${Math.floor(H * scale)}px`;
-  app.bloom = new Bloom(W, H, app.quality === 'low' ? 0.18 : 0.26);
+  app.bloom = new Bloom(W, H, TIER_BLOOM[app.tier]);
+  app.bloom.enabled = app.tier >= 1;
+}
+
+function applyTier() {
+  app.quality = TIERS[app.tier];
+  setTier(app.tier);
+  app.post.setQuality(app.quality);
+  resize();
 }
 window.addEventListener('resize', resize);
 
@@ -3493,6 +3585,9 @@ function render() {
   const cam = app.camera;
   const level = app.level;
   const s = app.state;
+  const pOn = PERF.on;
+  const pStart = pOn ? performance.now() : 0;
+  let pt = pStart;
   ctx.save();
   ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
 
@@ -3504,32 +3599,38 @@ function render() {
     return;
   }
 
-  app.bloom.begin();
+  if (app.bloom.enabled) app.bloom.begin();
   const nextRing = nearestRing(app.field, s.dist, 320);
   const view = { ...s, nextRingId: nextRing ? nextRing.id : -1 };
 
   // Bank the world with the aircraft: the horizon tilts into turns, the jet and the
   // HUD stay level. Overscan 1.16 covers the corners the rotation uncovers.
-  const bank = -cam.roll * 0.13;
+  // Lower tiers keep a smaller overscan (fewer pixels) and a gentler tilt to match it.
+  const tilt = Q.tier >= 2 ? 0.13 : 0.055;
+  const bank = -cam.roll * tilt;
+  const osc = Q.tier >= 2 ? 1.16 : 1.08;
   ctx.save();
   ctx.translate(W / 2, H / 2);
   ctx.rotate(bank);
-  ctx.scale(1.16, 1.16);
+  ctx.scale(osc, osc);
   ctx.translate(-W / 2, -H / 2);
-  drawWorld(ctx, cam, level, app.field, view, app.time, app.bloom.ctx);
+  drawWorld(ctx, cam, level, app.field, view, app.time, app.bloom.enabled ? app.bloom.ctx : null);
   if (app.screen !== 'title' && app.screen !== 'select') drawContrails(ctx, app.contrails);
+  pt = pmark('world', pt);
   app.bloom.composite(ctx, 0.5);
   ctx.restore();
+  pt = pmark('bloom', pt);
 
   if (app.screen !== 'title' && app.screen !== 'select') {
     const p = planeScreen(s);
     drawPlane(ctx, {
       x: p.x, y: p.y, scale: p.scale, roll: s.roll, pitch: s.pitch,
       speed: s.speed, cruise: s.cruise, boosting: s.boosting,
-      time: app.time, accent: level.ring.light, level, bloom: app.bloom.ctx,
+      time: app.time, accent: level.ring.light, level, bloom: app.bloom.enabled ? app.bloom.ctx : null,
       damage: s.hits > 0 ? Math.min(1, s.hits * 0.3) : 0,
     });
   }
+  pt = pmark('plane', pt);
 
   // speed streaks and atmosphere
   const speedFactor = clamp((s.speed / s.cruise - 0.55) * 1.15, 0, 1);
@@ -3538,18 +3639,22 @@ function render() {
   app.post.drawGrain(ctx, W, H, app.quality === 'low' ? 0 : 0.032);
   if (s.hitFlash > 0.01) app.post.drawHit(ctx, W, H, s.hitFlash);
   if (s.flash > 0.01) app.post.drawFlash(ctx, W, H, s.flash * 0.5, level.ring.spark);
+  pt = pmark('post', pt);
 
   app.popups.draw(ctx);
   app.bursts.draw(ctx);
+  pt = pmark('fx', pt);
 
   if (app.screen === 'play' || app.screen === 'pause') {
     drawHud(ctx, { state: s, level, cam, time: app.time });
   }
+  pt = pmark('hud', pt);
 
   if (app.screen === 'title') drawTitle(ctx, cam, app);
   else if (app.screen === 'select') drawSelect(ctx, cam, app);
   else if (app.screen === 'pause') drawPause(ctx, cam, app);
   else if (app.screen === 'results' && app.results) drawResults(ctx, cam, app);
+  pt = pmark('ui', pt);
 
   if (app.fade > 0.001) {
     ctx.fillStyle = `rgba(3,6,12,${clamp(app.fade, 0, 1)})`;
@@ -3557,6 +3662,41 @@ function render() {
   }
 
   ctx.restore();
+  if (pOn) { pmark('total', pStart); pflush(); }
+}
+
+// --- adaptive quality --------------------------------------------------------------
+// Measured frame time (EMA), not a guess: after a 12-frame warm-up a slow device drops
+// a tier (two if it is below ~18 fps); a tier is only regained after ~9 clean checks.
+const AUTO = { ema: 0, frames: 0, good: 0, cap: 2, manual: false };
+function setAutoTier(t, save = true) {
+  app.tier = t;
+  AUTO.frames = 0;
+  AUTO.ema = 0;
+  AUTO.good = 0;
+  applyTier();
+  if (save) saveSettings();
+}
+function autoQuality(rawDt) {
+  if (app.frozen || AUTO.manual) return;
+  if (!(rawDt > 0) || rawDt > 0.5) { AUTO.frames = 0; return; } // ignore tab switches
+  AUTO.ema = AUTO.ema ? AUTO.ema * 0.84 + rawDt * 0.16 : rawDt;
+  AUTO.frames += 1;
+  if (AUTO.frames < 12) return;
+  const ms = AUTO.ema * 1000;
+  if (ms <= 60 && AUTO.frames < 24) return;
+  AUTO.frames = 0;
+  if (ms > 24 && app.tier > 0) {            // under ~42 fps: drop
+    const drop = ms > 55 ? 2 : 1;
+    AUTO.cap = Math.max(0, app.tier - drop);
+    AUTO.good = 0;
+    setAutoTier(AUTO.cap);
+  } else if (ms < 18.5 && app.tier < AUTO.cap) {
+    AUTO.good += 1;
+    if (AUTO.good >= 9) setAutoTier(app.tier + 1);
+  } else {
+    AUTO.good = 0;
+  }
 }
 
 // --- loop ------------------------------------------------------------------------
@@ -3565,24 +3705,12 @@ function frame(now) {
   if (!last) last = now;
   let dt = (now - last) / 1000;
   last = now;
+  const rawDt = dt;
   dt = Math.min(dt, 0.05);
 
   if (app.fade > 0) app.fade = Math.max(0, app.fade - dt * 1.6);
 
-  // adaptive quality: if the machine struggles, drop the expensive passes
-  if (!app.frozen) {
-    app.stats.frames += 1;
-    if (dt > 0.0234) app.stats.slow += 1;
-    if (app.stats.frames > 90) {
-      if (app.stats.slow > app.stats.frames * 0.55 && app.quality === 'high') {
-        app.quality = 'low';
-        app.post.setQuality('low');
-        resize();
-      }
-      app.stats.frames = 0;
-      app.stats.slow = 0;
-    }
-  }
+  autoQuality(rawDt);
 
   update(dt);
   render();
@@ -3651,12 +3779,21 @@ function setupShots() {
 }
 
 function boot() {
+  const params = new URLSearchParams(location.search);
+  PERF.on = params.has('perf');
+  resOverride = clamp(Number(params.get('res')) || 1, 0.3, 1);
   const saved = loadSettings();
+  if (Number.isInteger(saved.tier)) app.tier = clamp(saved.tier, 0, 2);
+  const forced = params.get('quality');
+  if (forced && TIERS.includes(forced)) {
+    app.tier = TIERS.indexOf(forced);
+    AUTO.cap = app.tier;
+    AUTO.manual = true;
+  }
   app.muted = !!saved.muted;
   app.audio.setMuted(app.muted);
-  resize();
+  applyTier();
   app.fade = 0;
-  app.post.setQuality('high');
   app.level = LEVELS[app.levelIndex];
   resetDemo();
   if (!setupShots()) {
