@@ -1,0 +1,13 @@
+{
+  "name": "alizes-v7",
+  "version": "7.0.0",
+  "private": true,
+  "description": "ALIZÉS v7.0 : campagne de vol ray-traced en quatre secteurs (WebGL2 + repli, passe WebGPU de tracé de rayons)",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "build": "node tools/build.mjs",
+    "serve": "node tools/serve.mjs"
+  }
+}
